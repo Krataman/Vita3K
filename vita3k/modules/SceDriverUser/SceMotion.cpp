@@ -24,17 +24,24 @@
 #include <util/tracy.h>
 TRACY_MODULE_NAME(SceMotion);
 
-// orientation of the console tilted with the right stick, the identity is flat with the screen up
-static Util::Quaternion<SceFloat> get_stick_orientation(const MotionState &state) {
-    const float r = state.stick_tilt_roll / 2.f, p = state.stick_tilt_pitch / 2.f;
-    // pitch around x after roll around y
-    return { { std::sin(p) * std::cos(r), std::cos(p) * std::sin(r), std::sin(p) * std::sin(r) }, std::cos(p) * std::cos(r) };
+// The console tilted with the right stick: held leaning towards the player and turned like a steering wheel.
+// The signs match what LittleBigPlanet PS Vita computes from the quaternion and the matrix, its steering angle is then
+// exactly the roll whatever the pitch is. Don't get close to 90 degrees, its angles are undefined there.
+constexpr float stick_neutral_pitch = 1.0472f; // 60 degrees
+
+static float get_stick_pitch(const MotionState &state) {
+    return stick_neutral_pitch + state.stick_tilt_pitch / 3.f;
 }
 
-// gravity seen by the console in that orientation
+static Util::Quaternion<SceFloat> get_stick_orientation(const MotionState &state) {
+    const float p = -get_stick_pitch(state) / 2.f, r = -state.stick_tilt_roll / 2.f;
+    return { { std::sin(p) * std::cos(r), -std::sin(p) * std::sin(r), std::cos(p) * std::sin(r) }, std::cos(p) * std::cos(r) };
+}
+
+// gravity seen by the console in that position
 static SceFVector3 get_stick_acceleration(const MotionState &state) {
-    const float r = state.stick_tilt_roll, p = state.stick_tilt_pitch;
-    return { std::sin(r) * std::cos(p), -std::sin(p), -std::cos(r) * std::cos(p) };
+    const float p = get_stick_pitch(state), r = state.stick_tilt_roll;
+    return { std::sin(p) * std::sin(r), -std::sin(p) * std::cos(r), -std::cos(p) };
 }
 
 EXPORT(SceFloat, sceMotionGetAngleThreshold) {
