@@ -26,7 +26,9 @@
 #include <touch/state.h>
 #include <touch/touch.h>
 
+#include <motion/state.h>
 #include <renderer/state.h>
+#include <util/log.h>
 
 #include <SDL3/SDL_events.h>
 
@@ -165,6 +167,7 @@ static bool update_stick_cursor(EmuEnvState &emuenv, float &x, float &y, bool &r
     bool pressed = false;
     rear = false;
     float sx = 0.f, sy = 0.f;
+    bool r3 = false;
     if (enabled) {
         std::lock_guard<std::mutex> lock(emuenv.ctrl.mutex);
         for (const auto &[_, controller] : emuenv.ctrl.controllers) {
@@ -178,10 +181,40 @@ static bool update_stick_cursor(EmuEnvState &emuenv, float &x, float &y, bool &r
                 sx = x;
                 sy = y;
             }
+            r3 = r3 || SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
             pressed = pressed || SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16384;
             rear = rear || SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16384;
         }
     }
+
+    // R3 switches the right stick between the pointer and tilting the console
+    static bool tilt_mode = false;
+    static bool last_r3 = false;
+    if (r3 && !last_r3) {
+        tilt_mode = !tilt_mode;
+        LOG_INFO("Right stick: {}", tilt_mode ? "tilt" : "pointer");
+    }
+    last_r3 = r3;
+    if (!has_gamepad)
+        tilt_mode = false;
+    {
+        constexpr float max_tilt = 1.0472f; // 60 degrees
+        constexpr float tilt_deadzone = 0.15f;
+        const auto axis = [&](float v) {
+            const float a = std::min(std::abs(v), 1.f);
+            return (tilt_mode && a > tilt_deadzone) ? std::copysign((a - tilt_deadzone) / (1.f - tilt_deadzone), v) * max_tilt : 0.f;
+        };
+        // ease towards the stick so the console doesn't snap
+        static float roll = 0.f, pitch = 0.f;
+        const float k = 1.f - std::exp(-dt * 12.f);
+        roll += (axis(sx) - roll) * k;
+        pitch += (axis(sy) - pitch) * k;
+        emuenv.motion.stick_tilt_enabled = enabled;
+        emuenv.motion.stick_tilt_roll = roll;
+        emuenv.motion.stick_tilt_pitch = pitch;
+    }
+    if (tilt_mode)
+        sx = sy = 0.f;
 
     if (has_gamepad) {
         constexpr float deadzone = 0.25f;

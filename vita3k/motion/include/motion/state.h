@@ -21,6 +21,7 @@
 
 #include <SDL3/SDL_sensor.h>
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 
@@ -54,6 +55,12 @@ struct MotionState {
 
     bool has_device_motion_support = false;
     bool is_sampling = false;
+
+    // tilt driven with the gamepad right stick, written by the touch module, in radians
+    // roll is positive with the right side down, pitch with the top side up
+    std::atomic<bool> stick_tilt_enabled{ false };
+    std::atomic<float> stick_tilt_roll{ 0.f };
+    std::atomic<float> stick_tilt_pitch{ 0.f };
 
     void init();
     void clear_device_motion_support();
