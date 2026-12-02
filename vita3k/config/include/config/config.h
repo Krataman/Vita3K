@@ -208,6 +208,7 @@ using PhysicalKeyCode = input::PhysicalKeyCode;
     code(std::string, "rpcn-npid", std::string{}, rpcn_npid)                                            \
     code(std::string, "rpcn-password", std::string{}, rpcn_password)                                    \
     code(std::string, "rpcn-token", std::string{}, rpcn_token)                                          \
+    code(bool, "rpcn-enabled", false, rpcn_enabled)                                                     \
     code(bool, "http-enable", true, http_enable)                                                        \
     code(int, "http-timeout-attempts", 50, http_timeout_attempts)                                       \
     code(int, "http-timeout-sleep-ms", 100, http_timeout_sleep_ms)                                      \

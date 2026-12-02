@@ -543,6 +543,7 @@ void SettingsDialog::load_config() {
     m_ui->rpcn_host->setText(QString::fromStdString(emuenv.cfg.rpcn_host));
     m_ui->rpcn_npid->setText(QString::fromStdString(emuenv.cfg.rpcn_npid));
     m_ui->rpcn_token->setText(QString::fromStdString(emuenv.cfg.rpcn_token));
+    m_ui->rpcn_enabled->setChecked(emuenv.cfg.rpcn_enabled);
     m_ui->rpcn_password->clear();
     m_rpcn_password_hash = emuenv.cfg.rpcn_password;
     m_rpcn_password_typed.clear();
@@ -722,6 +723,7 @@ void SettingsDialog::build_desired_config(Config &desired) const {
     desired.rpcn_npid = m_ui->rpcn_npid->text().trimmed().toStdString();
     desired.rpcn_token = m_ui->rpcn_token->text().trimmed().toStdString();
     desired.rpcn_password = rpcn_password_hash();
+    desired.rpcn_enabled = m_ui->rpcn_enabled->isChecked();
     desired.adhoc_addr = m_ui->adhoc_address_box->currentIndex();
     desired.show_welcome = m_ui->show_welcome->isChecked();
     desired.warn_missing_firmware = m_ui->warn_missing_firmware->isChecked();

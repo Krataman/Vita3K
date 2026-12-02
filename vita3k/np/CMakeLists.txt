@@ -9,8 +9,9 @@ add_library(np
     src/trophy/context.cpp
     src/trophy/trp_parser.cpp
     src/init.cpp
+    src/rpcn.cpp
 )
 
 target_include_directories(np PUBLIC include)
 target_link_libraries(np PUBLIC mem rtc)
-target_link_libraries(np PRIVATE io util pugixml::pugixml)
+target_link_libraries(np PRIVATE io util pugixml::pugixml rpcn)

@@ -32,6 +32,7 @@ bool init(NpState &state, const np::CommunicationID *comm_id) {
 }
 
 bool deinit(NpState &state) {
+    rpcn_stop(state.rpcn);
     deinit(state.trophy_state);
 
     {
