@@ -94,6 +94,9 @@ private:
     void populate_tracy_modules_list();
     void populate_cameras_list();
     void populate_adhoc_list();
+    void setup_rpcn();
+    std::string rpcn_password_hash() const;
+    void run_rpcn_action(bool create_account, const QString &email);
     void setup_connections();
     void setup_dirty_tracking();
     void update_resolution_label();
@@ -132,4 +135,7 @@ private:
     std::vector<config::RestartRequiredSetting> m_deferred_restart_settings;
     std::unique_ptr<Ui::vita3k_settings_dialog> m_ui;
     QString m_current_stylesheet;
+    // Derived RPCN password; the typed one is never stored
+    mutable std::string m_rpcn_password_hash;
+    mutable QString m_rpcn_password_typed;
 };
