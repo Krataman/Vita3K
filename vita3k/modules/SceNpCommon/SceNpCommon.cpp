@@ -20,10 +20,20 @@
 #include <io/state.h>
 #include <kernel/state.h>
 #include <np/common.h>
+#include <np/functions.h>
 #include <np/state.h>
+
+#include <cstring>
 
 #include <util/tracy.h>
 TRACY_MODULE_NAME(SceNpCommon);
+
+// Guessed values: the real NpAuth error codes are not known. Games only check for a negative result.
+enum SceNpAuthErrorCode : uint32_t {
+    SCE_NP_AUTH_ERROR_INVALID_ARGUMENT = 0x80550302,
+    SCE_NP_AUTH_ERROR_INVALID_STATE = 0x80550304,
+    SCE_NP_AUTH_ERROR_REQUEST_NOT_FOUND = 0x80550305,
+};
 
 enum SceNpUtilErrorCode {
     SCE_NP_UTIL_Ok = 0x0,
@@ -51,11 +61,24 @@ struct SceNpAuthRequestParameter {
 
 EXPORT(int, sceNpAuthCreateStartRequest, const SceNpAuthRequestParameter *param) {
     TRACY_FUNC(sceNpAuthCreateStartRequest, param);
-    STUBBED("Ticket callback is called from sceNpCheckCallback");
+    NpAuthRequest request{ param->ticketCb.address(), param->cbArg.address() };
+
+    // Signed in to RPCN: ask it for a real ticket, the callback fires once it arrives
+    if (param->serviceId) {
+        const std::string service_id = param->serviceId.get(emuenv.mem);
+        std::vector<uint8_t> cookie;
+        if (param->cookie && param->cookieSize > 0) {
+            const auto *data = static_cast<const uint8_t *>(param->cookie.get(emuenv.mem));
+            cookie.assign(data, data + param->cookieSize);
+        }
+        request.rpcn = rpcn_request_ticket(emuenv.np.rpcn, service_id, std::move(cookie));
+        LOG_INFO("NpAuth: ticket requested for {}{}", service_id, request.rpcn ? " from RPCN" : " (offline, fake ticket)");
+    }
+
     auto &auth = emuenv.np.auth_state;
     const std::lock_guard<std::mutex> lock(auth.access_mutex);
     const SceInt32 id = auth.next_request_id++;
-    auth.requests.emplace(id, NpAuthRequest{ param->ticketCb.address(), param->cbArg.address() });
+    auth.requests.emplace(id, std::move(request));
     return id;
 }
 
@@ -82,19 +105,46 @@ EXPORT(int, sceNpAuthGetEntitlementIdList) {
     return UNIMPLEMENTED();
 }
 
-EXPORT(int, sceNpAuthGetTicket) {
-    TRACY_FUNC(sceNpAuthGetTicket);
-    return UNIMPLEMENTED();
+// Returns the number of bytes copied; LittleBigPlanet keeps a positive result as the ticket length
+EXPORT(int, sceNpAuthGetTicket, SceInt32 id, void *buf, SceSize len) {
+    TRACY_FUNC(sceNpAuthGetTicket, id, buf, len);
+    if (!buf)
+        return SCE_NP_AUTH_ERROR_INVALID_ARGUMENT;
+
+    auto &auth = emuenv.np.auth_state;
+    std::shared_ptr<NpAuthTicketResult> result;
+    {
+        const std::lock_guard<std::mutex> lock(auth.access_mutex);
+        const auto it = auth.requests.find(id);
+        if (it == auth.requests.end())
+            return SCE_NP_AUTH_ERROR_REQUEST_NOT_FOUND;
+        result = it->second.rpcn;
+    }
+    if (!result)
+        return UNIMPLEMENTED(); // offline mode has no ticket to give
+
+    const std::lock_guard<std::mutex> lock(result->mutex);
+    if (!result->done || result->ticket.empty())
+        return SCE_NP_AUTH_ERROR_INVALID_STATE;
+    const SceSize size = std::min<SceSize>(len, static_cast<SceSize>(result->ticket.size()));
+    std::memcpy(buf, result->ticket.data(), size);
+    return static_cast<int>(size);
 }
 
-EXPORT(int, sceNpAuthGetTicketParam) {
-    TRACY_FUNC(sceNpAuthGetTicketParam);
-    return UNIMPLEMENTED();
+EXPORT(int, sceNpAuthGetTicketParam, const uint8_t *ticket, SceSize ticket_size, SceInt32 param_id, uint8_t *param) {
+    TRACY_FUNC(sceNpAuthGetTicketParam, ticket, ticket_size, param_id, param);
+    if (!ticket || !param)
+        return SCE_NP_AUTH_ERROR_INVALID_ARGUMENT;
+    if (!np_ticket_get_param(ticket, ticket_size, param_id, param)) {
+        LOG_WARN("NpAuth: ticket has no parameter {}", param_id);
+        return SCE_NP_AUTH_ERROR_INVALID_ARGUMENT;
+    }
+    return 0;
 }
 
 EXPORT(int, sceNpAuthInit) {
     TRACY_FUNC(sceNpAuthInit);
-    return UNIMPLEMENTED();
+    return 0;
 }
 
 EXPORT(int, sceNpAuthTerm) {
@@ -102,7 +152,7 @@ EXPORT(int, sceNpAuthTerm) {
     auto &auth = emuenv.np.auth_state;
     const std::lock_guard<std::mutex> lock(auth.access_mutex);
     auth.requests.clear();
-    return UNIMPLEMENTED();
+    return 0;
 }
 
 EXPORT(int, sceNpCmpNpId, np::SceNpId *npid1, np::SceNpId *npid2) {

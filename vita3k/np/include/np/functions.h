@@ -21,7 +21,9 @@
 #include <util/fs.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace np {
 struct CommunicationID;
@@ -50,6 +52,19 @@ void rpcn_start(NpRpcnState &state, const std::string &host, const std::string &
 void rpcn_stop(NpRpcnState &state);
 // Current state, SIGNED_OUT once the server connection is lost
 SceNpServiceState rpcn_service_state(NpRpcnState &state);
+
+struct NpAuthTicketResult;
+/**
+ * \brief Asks RPCN for a ticket in the background. Returns nullptr when not signed in to RPCN.
+ */
+std::shared_ptr<NpAuthTicketResult> rpcn_request_ticket(NpRpcnState &state, const std::string &service_id, std::vector<uint8_t> cookie);
+
+/**
+ * \brief Reads one field of a NP ticket (version 2.1/3.0 layout) into a SceNpTicketParam buffer of 256 bytes.
+ * Numbers are written in the guest's little endian order.
+ * \return false if the ticket is malformed or has no such field.
+ */
+bool np_ticket_get_param(const uint8_t *ticket, size_t size, int param_id, uint8_t *out);
 
 bool init(NpTrophyState &state);
 bool deinit(NpTrophyState &state);

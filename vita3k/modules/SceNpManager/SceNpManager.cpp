@@ -91,17 +91,26 @@ EXPORT(int, sceNpCheckCallback) {
     }
 
     auto &auth = emuenv.np.auth_state;
-    std::vector<SceInt32> auth_ready;
+    std::vector<std::pair<SceInt32, int>> auth_ready; // request id, callback result
     {
         const std::lock_guard<std::mutex> lock(auth.access_mutex);
         for (auto &[id, request] : auth.requests) {
-            if (request.pending) {
-                request.pending = false;
-                auth_ready.push_back(id);
+            if (!request.pending)
+                continue;
+            if (request.rpcn) {
+                // Ticket from RPCN: report its size (or the error) once it has arrived
+                const std::lock_guard<std::mutex> result_lock(request.rpcn->mutex);
+                if (!request.rpcn->done)
+                    continue;
+                auth_ready.emplace_back(id, request.rpcn->result);
+            } else {
+                // Offline: no real ticket is issued; report a 1-byte ticket as success.
+                auth_ready.emplace_back(id, 1);
             }
+            request.pending = false;
         }
     }
-    for (const SceInt32 id : auth_ready) {
+    for (const auto &[id, result] : auth_ready) {
         NpAuthRequest request;
         {
             // An earlier callback may have destroyed this request.
@@ -111,8 +120,7 @@ EXPORT(int, sceNpCheckCallback) {
                 continue;
             request = it->second;
         }
-        // No real ticket is issued; report a 1-byte ticket as success.
-        thread->call_guest(request.ticket_cb, { static_cast<uint32_t>(id), 1, request.cb_arg });
+        thread->call_guest(request.ticket_cb, { static_cast<uint32_t>(id), static_cast<uint32_t>(result), request.cb_arg });
     }
 
     return STUBBED("Stub");
