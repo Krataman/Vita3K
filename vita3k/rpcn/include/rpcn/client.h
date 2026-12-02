@@ -28,6 +28,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -140,6 +141,7 @@ private:
     std::mutex replies_mutex;
     std::condition_variable replies_cv;
     std::map<uint64_t, Bytes> replies;
+    std::set<uint64_t> pending_requests; // replies to anything else (timed out requests) are dropped
     bool server_info_received = false;
 
     std::mutex handler_mutex;
