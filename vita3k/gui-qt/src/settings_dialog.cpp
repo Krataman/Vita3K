@@ -48,11 +48,13 @@
 #include <QFontDatabase>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSlider>
@@ -60,10 +62,13 @@
 #include <QStringList>
 #include <QTabBar>
 #include <QTextDocument>
+#include <QThreadPool>
 #include <QVBoxLayout>
 #include <QtGlobal>
 
 #include <algorithm>
+
+#include <rpcn/client.h>
 
 namespace {
 
@@ -155,6 +160,7 @@ SettingsDialog::SettingsDialog(EmuEnvState &emuenv,
 
     load_config();
     setup_connections();
+    setup_rpcn();
     update_gpu_visibility();
     update_camera_widgets();
     setup_dirty_tracking();
@@ -534,6 +540,13 @@ void SettingsDialog::load_config() {
 
     m_ui->psn_signed_in->setChecked(m_config.psn_signed_in);
     m_ui->http_enable->setChecked(emuenv.cfg.http_enable);
+    m_ui->rpcn_host->setText(QString::fromStdString(emuenv.cfg.rpcn_host));
+    m_ui->rpcn_npid->setText(QString::fromStdString(emuenv.cfg.rpcn_npid));
+    m_ui->rpcn_token->setText(QString::fromStdString(emuenv.cfg.rpcn_token));
+    m_ui->rpcn_password->clear();
+    m_rpcn_password_hash = emuenv.cfg.rpcn_password;
+    m_rpcn_password_typed.clear();
+    m_ui->rpcn_status->setText(m_rpcn_password_hash.empty() ? QString() : tr("A password is saved."));
     m_ui->http_timeout_attempts->setValue(emuenv.cfg.http_timeout_attempts);
     m_ui->http_timeout_sleep->setValue(emuenv.cfg.http_timeout_sleep_ms);
     m_ui->http_read_end_attempts->setValue(emuenv.cfg.http_read_end_attempts);
@@ -704,6 +717,11 @@ void SettingsDialog::build_desired_config(Config &desired) const {
     desired.http_timeout_sleep_ms = m_ui->http_timeout_sleep->value();
     desired.http_read_end_attempts = m_ui->http_read_end_attempts->value();
     desired.http_read_end_sleep_ms = m_ui->http_read_end_sleep->value();
+    const QString rpcn_host = m_ui->rpcn_host->text().trimmed();
+    desired.rpcn_host = rpcn_host.isEmpty() ? std::string("np.rpcs3.net") : rpcn_host.toStdString();
+    desired.rpcn_npid = m_ui->rpcn_npid->text().trimmed().toStdString();
+    desired.rpcn_token = m_ui->rpcn_token->text().trimmed().toStdString();
+    desired.rpcn_password = rpcn_password_hash();
     desired.adhoc_addr = m_ui->adhoc_address_box->currentIndex();
     desired.show_welcome = m_ui->show_welcome->isChecked();
     desired.warn_missing_firmware = m_ui->warn_missing_firmware->isChecked();
@@ -997,6 +1015,86 @@ void SettingsDialog::update_http_retry_labels() {
         tr("Read End Attempts: %1 attempts").arg(m_ui->http_read_end_attempts->value()));
     m_ui->label_read_end_sleep->setText(
         tr("Read End Sleep: %1 ms").arg(m_ui->http_read_end_sleep->value()));
+}
+
+std::string SettingsDialog::rpcn_password_hash() const {
+    // PBKDF2 with 200k iterations is slow, so the result is cached per typed password
+    const QString typed = m_ui->rpcn_password->text();
+    if (!typed.isEmpty() && typed != m_rpcn_password_typed) {
+        m_rpcn_password_hash = rpcn::derive_password(typed.toStdString());
+        m_rpcn_password_typed = typed;
+    }
+    return m_rpcn_password_hash;
+}
+
+void SettingsDialog::run_rpcn_action(bool create_account, const QString &email) {
+    const QString host_text = m_ui->rpcn_host->text().trimmed();
+    const std::string host = host_text.isEmpty() ? std::string("np.rpcs3.net") : host_text.toStdString();
+    const std::string npid = m_ui->rpcn_npid->text().trimmed().toStdString();
+    const std::string token = m_ui->rpcn_token->text().trimmed().toStdString();
+    const std::string password = rpcn_password_hash();
+    const std::string email_str = email.trimmed().toStdString();
+
+    m_ui->rpcn_test_button->setEnabled(false);
+    m_ui->rpcn_create_button->setEnabled(false);
+    m_ui->rpcn_status->setText(tr("Connecting to %1...").arg(QString::fromStdString(host)));
+
+    const QPointer<SettingsDialog> guard(this);
+    // The global pool is waited for when the application quits, so the worker never outlives qApp
+    QThreadPool::globalInstance()->start([guard, create_account, host, npid, token, password, email_str] {
+        QString message;
+        rpcn::Client client;
+        const rpcn::State state = client.connect(host);
+        if (state != rpcn::State::Ok) {
+            message = tr("Connection failed: %1").arg(QString::fromUtf8(rpcn::to_string(state)));
+        } else if (create_account) {
+            static constexpr auto default_avatar = "https://rpcs3.net/cdn/netplay/DefaultAvatar.png";
+            const rpcn::ErrorType error = client.create_account(npid, password, npid, default_avatar, email_str);
+            message = error == rpcn::ErrorType::NoError
+                ? tr("Account %1 created. If the server validates emails, enter the token it sent you.").arg(QString::fromStdString(npid))
+                : tr("Account creation failed: %1").arg(QString::fromUtf8(rpcn::to_string(error)));
+        } else {
+            rpcn::LoginInfo info;
+            const rpcn::State login_state = client.login(npid, password, token, &info);
+            message = login_state == rpcn::State::Ok
+                ? tr("Logged in as %1 (%2 friends).").arg(QString::fromStdString(info.online_name)).arg(info.friends.size())
+                : tr("Login failed: %1").arg(QString::fromUtf8(rpcn::to_string(login_state)));
+        }
+        client.disconnect();
+
+        QMetaObject::invokeMethod(qApp, [guard, message] {
+            if (!guard)
+                return;
+            guard->m_ui->rpcn_status->setText(message);
+            guard->m_ui->rpcn_test_button->setEnabled(true);
+            guard->m_ui->rpcn_create_button->setEnabled(true);
+        });
+    });
+}
+
+void SettingsDialog::setup_rpcn() {
+    for (auto *edit : { m_ui->rpcn_host, m_ui->rpcn_npid, m_ui->rpcn_password, m_ui->rpcn_token })
+        connect(edit, &QLineEdit::textEdited, this, [this] { mark_dirty(); });
+
+    connect(m_ui->rpcn_test_button, &QPushButton::clicked, this, [this] {
+        if (m_ui->rpcn_npid->text().trimmed().isEmpty() || rpcn_password_hash().empty()) {
+            m_ui->rpcn_status->setText(tr("Enter the RPCN ID and password first."));
+            return;
+        }
+        run_rpcn_action(false, {});
+    });
+
+    connect(m_ui->rpcn_create_button, &QPushButton::clicked, this, [this] {
+        if (m_ui->rpcn_npid->text().trimmed().isEmpty() || m_ui->rpcn_password->text().isEmpty()) {
+            m_ui->rpcn_status->setText(tr("Enter the new RPCN ID and password first."));
+            return;
+        }
+        bool ok = false;
+        const QString email = QInputDialog::getText(this, tr("Create RPCN Account"),
+            tr("Email address (the server may send a token to it):"), QLineEdit::Normal, {}, &ok);
+        if (ok && !email.trimmed().isEmpty())
+            run_rpcn_action(true, email);
+    });
 }
 
 void SettingsDialog::setup_connections() {
