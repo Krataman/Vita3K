@@ -10,6 +10,7 @@ add_library(np
     src/trophy/trp_parser.cpp
     src/init.cpp
     src/rpcn.cpp
+    src/ticket.cpp
 )
 
 target_include_directories(np PUBLIC include)
