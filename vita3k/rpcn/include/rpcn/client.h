@@ -1,0 +1,156 @@
+// Vita3K emulator project
+// Copyright (C) 2026 Vita3K team
+//
+// This program is free software; you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation; either version 2 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License along
+// with this program; if not, write to the Free Software Foundation, Inc.,
+// 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+
+#pragma once
+
+#include <rpcn/types.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace rpcn {
+
+using Bytes = std::vector<uint8_t>;
+
+// Turns the password typed by the user into the one sent to the server.
+// Same derivation as RPCS3, so one RPCN account works in both emulators.
+std::string derive_password(std::string_view password);
+
+// "host" or "host:port"
+std::optional<std::pair<std::string, uint16_t>> parse_host(std::string_view host);
+
+// Little endian reader for reply payloads
+class Reader {
+public:
+    explicit Reader(const Bytes &data, size_t offset = 0)
+        : data(data)
+        , pos(offset) {}
+
+    template <typename T>
+    T get() {
+        if (error || pos + sizeof(T) > data.size()) {
+            error = true;
+            return T{};
+        }
+        T value{};
+        for (size_t i = 0; i < sizeof(T); i++)
+            value |= static_cast<T>(static_cast<uint64_t>(data[pos + i]) << (8 * i));
+        pos += sizeof(T);
+        return value;
+    }
+
+    std::string get_string(bool allow_empty);
+    Bytes get_rawdata();
+    Bytes get_bytes(size_t size);
+    bool is_error() const { return error; }
+
+private:
+    const Bytes &data;
+    size_t pos;
+    bool error = false;
+};
+
+class Writer {
+public:
+    template <typename T>
+    void put(T value) {
+        for (size_t i = 0; i < sizeof(T); i++)
+            data.push_back(static_cast<uint8_t>(static_cast<uint64_t>(value) >> (8 * i)));
+    }
+    void put_string(std::string_view str);
+    void put_rawdata(const Bytes &raw);
+    Bytes data;
+};
+
+struct FriendInfo {
+    std::string npid;
+    bool online = false;
+};
+
+struct LoginInfo {
+    std::string online_name;
+    std::string avatar_url;
+    int64_t user_id = 0;
+    std::vector<FriendInfo> friends;
+    std::vector<std::string> requests_sent;
+    std::vector<std::string> requests_received;
+    std::vector<std::string> blocked;
+};
+
+class Client {
+public:
+    using NotificationHandler = std::function<void(NotificationType, const Bytes &)>;
+
+    Client();
+    ~Client();
+    Client(const Client &) = delete;
+    Client &operator=(const Client &) = delete;
+
+    // Opens the TLS connection and checks the protocol version announced by the server
+    State connect(std::string_view host);
+    // password must already be derived with derive_password()
+    State login(std::string_view npid, std::string_view password, std::string_view token, LoginInfo *info = nullptr);
+    ErrorType create_account(std::string_view npid, std::string_view password, std::string_view online_name, std::string_view avatar_url, std::string_view email);
+    void disconnect();
+
+    bool is_connected() const { return connected; }
+    bool is_logged_in() const { return logged_in; }
+    uint32_t server_protocol_version() const { return server_version; }
+
+    // Sends a request and waits for the matching reply. The reply starts with the ErrorType byte.
+    std::optional<Bytes> request(CommandType command, const Bytes &payload, std::chrono::milliseconds timeout = std::chrono::seconds(10));
+
+    // Called from the network thread, must not block
+    void set_notification_handler(NotificationHandler handler);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+
+    std::atomic<bool> connected = false;
+    std::atomic<bool> logged_in = false;
+    std::atomic<uint32_t> server_version = 0;
+    std::atomic<uint64_t> next_packet_id = 1;
+
+    std::mutex replies_mutex;
+    std::condition_variable replies_cv;
+    std::map<uint64_t, Bytes> replies;
+    bool server_info_received = false;
+
+    std::mutex handler_mutex;
+    NotificationHandler notification_handler;
+
+    std::thread io_thread;
+    std::atomic<bool> stop_io = false;
+
+    void io_loop();
+    bool handle_packet(const uint8_t *header, Bytes &&body);
+    void shutdown_connection();
+};
+
+} // namespace rpcn
