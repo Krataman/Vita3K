@@ -112,6 +112,7 @@ target_link_libraries(gui-qt PUBLIC
     compat
     io
     np
+    rpcn
     kernel
     motion
     packages

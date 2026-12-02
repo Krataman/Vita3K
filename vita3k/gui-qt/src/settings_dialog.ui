@@ -2601,6 +2601,96 @@ QGroupBox[flat=&quot;true&quot;]::title {
               </widget>
              </item>
              <item>
+              <widget class="QGroupBox" name="gb_rpcn">
+               <property name="title">
+                <string>RPCN</string>
+               </property>
+               <layout class="QVBoxLayout" name="gb_rpcn_layout">
+                <item>
+                 <widget class="QLabel" name="label_rpcn_host">
+                  <property name="text">
+                   <string>Server</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLineEdit" name="rpcn_host">
+                  <property name="placeholderText">
+                   <string>np.rpcs3.net</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="label_rpcn_npid">
+                  <property name="text">
+                   <string>RPCN ID</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLineEdit" name="rpcn_npid">
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="label_rpcn_password">
+                  <property name="text">
+                   <string>Password</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLineEdit" name="rpcn_password">
+                  <property name="echoMode">
+                   <enum>QLineEdit::EchoMode::Password</enum>
+                  </property>
+                  <property name="placeholderText">
+                   <string>Leave empty to keep the saved password</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="label_rpcn_token">
+                  <property name="text">
+                   <string>Token</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLineEdit" name="rpcn_token">
+                  <property name="placeholderText">
+                   <string>Only needed if the server validates emails</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <layout class="QHBoxLayout" name="rpcn_buttons_layout">
+                  <item>
+                   <widget class="QPushButton" name="rpcn_test_button">
+                    <property name="text">
+                     <string>Test Connection</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QPushButton" name="rpcn_create_button">
+                    <property name="text">
+                     <string>Create Account</string>
+                    </property>
+                   </widget>
+                  </item>
+                 </layout>
+                </item>
+                <item>
+                 <widget class="QLabel" name="rpcn_status">
+                  <property name="wordWrap">
+                   <bool>true</bool>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+              </widget>
+             </item>
+             <item>
               <widget class="QGroupBox" name="gb_network_http_section">
                <property name="title">
                 <string>HTTP Networking</string>
