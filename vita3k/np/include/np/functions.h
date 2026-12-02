@@ -21,6 +21,7 @@
 #include <util/fs.h>
 
 #include <cstdint>
+#include <string>
 
 namespace np {
 struct CommunicationID;
@@ -37,6 +38,18 @@ struct IOState;
 
 bool init(NpState &state, const np::CommunicationID *comm_id);
 bool deinit(NpState &state);
+
+struct NpRpcnState;
+enum SceNpServiceState : uint32_t;
+
+/**
+ * \brief Signs in to RPCN in the background. The service state is SIGNED_IN while connecting,
+ * ONLINE once logged in and SIGNED_OUT if the login fails.
+ */
+void rpcn_start(NpRpcnState &state, const std::string &host, const std::string &npid, const std::string &password, const std::string &token);
+void rpcn_stop(NpRpcnState &state);
+// Current state, SIGNED_OUT once the server connection is lost
+SceNpServiceState rpcn_service_state(NpRpcnState &state);
 
 bool init(NpTrophyState &state);
 bool deinit(NpTrophyState &state);
