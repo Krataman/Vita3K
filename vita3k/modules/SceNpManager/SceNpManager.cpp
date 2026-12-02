@@ -173,8 +173,13 @@ EXPORT(int, sceNpManagerGetContentRatingFlag, SceInt *isRestricted, SceInt *age)
 
 EXPORT(int, sceNpManagerGetNpId, np::SceNpId *id) {
     TRACY_FUNC(sceNpManagerGetNpId, id);
-    // Signed in to RPCN, the online ID is the RPCN ID. Otherwise the Vita3K user name.
-    const std::string &online_id = emuenv.np.rpcn.active ? emuenv.np.rpcn.npid : emuenv.io.user_name;
+    // With an RPCN account in use, the online ID is the RPCN ID. Otherwise the Vita3K user name.
+    // On the console the account belongs to the system, so games ask for it before sceNpInit
+    // (LittleBigPlanet does at boot) and the configured account is used even before signing in.
+    const auto &cfg = emuenv.cfg;
+    const bool rpcn_account = cfg.current_config.psn_signed_in && cfg.rpcn_enabled && !cfg.rpcn_npid.empty();
+    const std::string &online_id = emuenv.np.rpcn.active ? emuenv.np.rpcn.npid : rpcn_account ? cfg.rpcn_npid
+                                                                                              : emuenv.io.user_name;
     if (online_id.length() > SCE_NP_ONLINEID_MAX_LENGTH) {
         LOG_ERROR("Your online ID has over 16 characters, try again with shorter name");
         return SCE_NP_MANAGER_ERROR_ID_NOT_AVAIL;
