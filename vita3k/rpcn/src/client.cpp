@@ -359,6 +359,7 @@ State Client::connect(std::string_view host) {
         std::lock_guard lock(replies_mutex);
         server_info_received = false;
         replies.clear();
+        pending_requests.clear();
     }
     server_version = 0;
     stop_io = false;
@@ -411,12 +412,17 @@ std::optional<Bytes> Client::request(CommandType command, const Bytes &payload, 
 
     const uint64_t packet_id = next_packet_id++;
     {
+        std::lock_guard lock(replies_mutex);
+        pending_requests.insert(packet_id);
+    }
+    {
         std::lock_guard lock(impl->out_mutex);
         impl->outgoing.push_back(forge_packet(command, packet_id, payload));
     }
 
     std::unique_lock lock(replies_mutex);
     replies_cv.wait_for(lock, timeout, [&] { return replies.contains(packet_id) || !connected; });
+    pending_requests.erase(packet_id);
     const auto it = replies.find(packet_id);
     if (it == replies.end()) {
         LOG_WARN("RPCN: no reply to command {}", static_cast<int>(command));
@@ -439,6 +445,10 @@ bool Client::handle_packet(const uint8_t *header, Bytes &&body) {
             return false;
         }
         std::lock_guard lock(replies_mutex);
+        if (!pending_requests.contains(packet_id)) {
+            LOG_DEBUG("RPCN: dropping late reply to command {}", command);
+            return true;
+        }
         replies[packet_id] = std::move(body);
         replies_cv.notify_all();
         return true;

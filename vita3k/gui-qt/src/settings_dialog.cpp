@@ -62,11 +62,11 @@
 #include <QStringList>
 #include <QTabBar>
 #include <QTextDocument>
+#include <QThreadPool>
 #include <QVBoxLayout>
 #include <QtGlobal>
 
 #include <algorithm>
-#include <thread>
 
 #include <rpcn/client.h>
 
@@ -1040,7 +1040,8 @@ void SettingsDialog::run_rpcn_action(bool create_account, const QString &email) 
     m_ui->rpcn_status->setText(tr("Connecting to %1...").arg(QString::fromStdString(host)));
 
     const QPointer<SettingsDialog> guard(this);
-    std::thread([guard, create_account, host, npid, token, password, email_str] {
+    // The global pool is waited for when the application quits, so the worker never outlives qApp
+    QThreadPool::globalInstance()->start([guard, create_account, host, npid, token, password, email_str] {
         QString message;
         rpcn::Client client;
         const rpcn::State state = client.connect(host);
@@ -1068,7 +1069,7 @@ void SettingsDialog::run_rpcn_action(bool create_account, const QString &email) 
             guard->m_ui->rpcn_test_button->setEnabled(true);
             guard->m_ui->rpcn_create_button->setEnabled(true);
         });
-    }).detach();
+    });
 }
 
 void SettingsDialog::setup_rpcn() {
