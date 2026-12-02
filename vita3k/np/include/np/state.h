@@ -22,9 +22,13 @@
 
 #include <mem/util.h> // Address.
 
+#include <atomic>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -97,6 +101,26 @@ struct NpAuthState {
     std::map<SceInt32, NpAuthRequest> requests;
 };
 
+namespace rpcn {
+class Client;
+} // namespace rpcn
+
+// Connection to an RPCN server, used when "PSN Signed In" and "Use this account in games" are both on
+struct NpRpcnState {
+    bool active = false;
+    std::string npid;
+    std::shared_ptr<rpcn::Client> client;
+    std::thread login_thread;
+    std::atomic<SceNpServiceState> service_state = SCE_NP_SERVICE_STATE_SIGNED_OUT;
+    // Last state reported to the game's service state callbacks
+    SceNpServiceState notified_state = SCE_NP_SERVICE_STATE_UNKNOWN;
+
+    NpRpcnState() = default;
+    NpRpcnState(const NpRpcnState &) = delete;
+    NpRpcnState &operator=(const NpRpcnState &) = delete;
+    ~NpRpcnState();
+};
+
 struct NpState {
     bool inited = false;
     np_callbacks cbs;
@@ -105,5 +129,6 @@ struct NpState {
     NpTrophyState trophy_state;
     NpTusState tus_state;
     NpAuthState auth_state;
+    NpRpcnState rpcn;
     np::CommunicationID comm_id;
 };

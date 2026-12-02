@@ -46,6 +46,14 @@ enum SceNpManagerErrorCode : uint32_t {
     SCE_NP_MANAGER_ERROR_ID_NOT_AVAIL = 0x80550509
 };
 
+static SceNpServiceState get_service_state(EmuEnvState &emuenv) {
+    if (!emuenv.cfg.current_config.psn_signed_in)
+        return SCE_NP_SERVICE_STATE_SIGNED_OUT;
+    if (!emuenv.np.rpcn.active)
+        return SCE_NP_SERVICE_STATE_SIGNED_IN; // signed in, but offline
+    return rpcn_service_state(emuenv.np.rpcn);
+}
+
 EXPORT(int, sceNpAuthAbortOAuthRequest) {
     TRACY_FUNC(sceNpAuthAbortOAuthRequest);
     return UNIMPLEMENTED();
@@ -70,9 +78,16 @@ EXPORT(int, sceNpCheckCallback) {
     TRACY_FUNC(sceNpCheckCallback);
 
     const ThreadStateRef thread = emuenv.kernel.get_thread(thread_id);
-    const SceNpServiceState state = emuenv.cfg.current_config.psn_signed_in ? SCE_NP_SERVICE_STATE_SIGNED_IN : SCE_NP_SERVICE_STATE_SIGNED_OUT;
-    for (auto &[_, np_callback] : emuenv.np.cbs) {
-        thread->call_guest(np_callback.pc, { static_cast<uint32_t>(state), 0, np_callback.data });
+    const SceNpServiceState state = get_service_state(emuenv);
+    // With RPCN the state changes while the game runs, so callbacks fire on changes only.
+    // The offline mode keeps calling them on every check as before.
+    auto &rpcn = emuenv.np.rpcn;
+    if (!rpcn.active || state != rpcn.notified_state) {
+        if (rpcn.active)
+            rpcn.notified_state = state;
+        for (auto &[_, np_callback] : emuenv.np.cbs) {
+            thread->call_guest(np_callback.pc, { static_cast<uint32_t>(state), 0, np_callback.data });
+        }
     }
 
     auto &auth = emuenv.np.auth_state;
@@ -105,7 +120,7 @@ EXPORT(int, sceNpCheckCallback) {
 
 EXPORT(int, sceNpGetServiceState, SceNpServiceState *state) {
     TRACY_FUNC(sceNpGetServiceState, state);
-    *state = emuenv.cfg.current_config.psn_signed_in ? SCE_NP_SERVICE_STATE_SIGNED_IN : SCE_NP_SERVICE_STATE_SIGNED_OUT;
+    *state = get_service_state(emuenv);
 
     return STUBBED("Stub");
 }
@@ -120,6 +135,14 @@ EXPORT(int, sceNpInit, np::CommunicationConfig *comm_config, void *dontcare) {
 
     if (!init(emuenv.np, comm_id)) {
         return SCE_NP_ERROR_NOT_INITIALIZED;
+    }
+
+    const auto &cfg = emuenv.cfg;
+    if (cfg.current_config.psn_signed_in && cfg.rpcn_enabled) {
+        if (cfg.rpcn_npid.empty() || cfg.rpcn_password.empty())
+            LOG_ERROR("RPCN is enabled but no account is set up, staying offline");
+        else
+            rpcn_start(emuenv.np.rpcn, cfg.rpcn_host, cfg.rpcn_npid, cfg.rpcn_password, cfg.rpcn_token);
     }
 
     return 0;
@@ -150,13 +173,15 @@ EXPORT(int, sceNpManagerGetContentRatingFlag, SceInt *isRestricted, SceInt *age)
 
 EXPORT(int, sceNpManagerGetNpId, np::SceNpId *id) {
     TRACY_FUNC(sceNpManagerGetNpId, id);
-    if (emuenv.io.user_name.length() > SCE_NP_ONLINEID_MAX_LENGTH) {
+    // Signed in to RPCN, the online ID is the RPCN ID. Otherwise the Vita3K user name.
+    const std::string &online_id = emuenv.np.rpcn.active ? emuenv.np.rpcn.npid : emuenv.io.user_name;
+    if (online_id.length() > SCE_NP_ONLINEID_MAX_LENGTH) {
         LOG_ERROR("Your online ID has over 16 characters, try again with shorter name");
         return SCE_NP_MANAGER_ERROR_ID_NOT_AVAIL;
     }
     // Fill the unused stuffs to 0 (prevent some weird things happen)
     memset(id, 0, sizeof(np::SceNpId));
-    strcpy(id->handle.data, emuenv.io.user_name.c_str());
+    strcpy(id->handle.data, online_id.c_str());
     id->isIdValid = true;
     id->opt.platformType[0] = 'p';
     id->opt.platformType[1] = 's';
