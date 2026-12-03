@@ -24,6 +24,26 @@
 #include <util/tracy.h>
 TRACY_MODULE_NAME(SceMotion);
 
+// The console tilted with the right stick: held leaning towards the player and turned like a steering wheel.
+// The signs match what LittleBigPlanet PS Vita computes from the quaternion and the matrix, its steering angle is then
+// exactly the roll whatever the pitch is. Don't get close to 90 degrees, its angles are undefined there.
+constexpr float stick_neutral_pitch = 1.0472f; // 60 degrees
+
+static float get_stick_pitch(const MotionState &state) {
+    return stick_neutral_pitch + state.stick_tilt_pitch / 3.f;
+}
+
+static Util::Quaternion<SceFloat> get_stick_orientation(const MotionState &state) {
+    const float p = -get_stick_pitch(state) / 2.f, r = -state.stick_tilt_roll / 2.f;
+    return { { std::sin(p) * std::cos(r), -std::sin(p) * std::sin(r), std::cos(p) * std::sin(r) }, std::cos(p) * std::cos(r) };
+}
+
+// gravity seen by the console in that position
+static SceFVector3 get_stick_acceleration(const MotionState &state) {
+    const float p = get_stick_pitch(state), r = state.stick_tilt_roll;
+    return { std::sin(p) * std::sin(r), -std::sin(p) * std::cos(r), -std::cos(p) };
+}
+
 EXPORT(SceFloat, sceMotionGetAngleThreshold) {
     TRACY_FUNC(sceMotionGetAngleThreshold);
     return get_angle_threshold(emuenv.motion);
@@ -95,6 +115,8 @@ EXPORT(int, sceMotionGetSensorState, SceMotionSensorState *sensorState, int numR
         // some default values
         memset(sensorState, 0, sizeof(*sensorState));
         sensorState->accelerometer.z = -1.0;
+        if (emuenv.motion.stick_tilt_enabled)
+            sensorState->accelerometer = get_stick_acceleration(emuenv.motion);
 
         std::chrono::time_point<std::chrono::steady_clock> ts = std::chrono::steady_clock::now();
         uint64_t timestamp = std::chrono::duration_cast<std::chrono::microseconds>(ts.time_since_epoch()).count();
@@ -155,6 +177,14 @@ EXPORT(int, sceMotionGetState, SceMotionState *motionState) {
             // identity matrices
             reinterpret_cast<float *>(&motionState->rotationMatrix.x.x)[i * 4 + i] = 1;
             reinterpret_cast<float *>(&motionState->nedMatrix.x.x)[i * 4 + i] = 1;
+        }
+
+        if (emuenv.motion.stick_tilt_enabled) {
+            const auto quat = get_stick_orientation(emuenv.motion);
+            motionState->acceleration = get_stick_acceleration(emuenv.motion);
+            memcpy(&motionState->deviceQuat, &quat, sizeof(motionState->deviceQuat));
+            *reinterpret_cast<decltype(quat.ToMatrix()) *>(&motionState->rotationMatrix) = quat.ToMatrix();
+            memcpy(&motionState->nedMatrix, &motionState->rotationMatrix, sizeof(motionState->nedMatrix));
         }
     }
 
