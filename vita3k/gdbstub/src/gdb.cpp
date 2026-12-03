@@ -426,15 +426,9 @@ static bool check_memory_region(Address address, Address length, MemState &mem) 
         return false;
     }
 
-    Address it = address;
-    bool valid = true;
-    for (; it < address + length; it += mem.host_page_size) {
-        if (!is_valid_addr(mem, it)) {
-            valid = false;
-            break;
-        }
-    }
-    return valid;
+    // Check every guest page the range touches. Stepping by the host page size from the start address
+    // skipped the last page when the range crossed a page boundary, and reading it then crashed the host.
+    return is_valid_addr_len(mem, address, length);
 }
 
 static std::string cmd_read_memory(EmuEnvState &state, PacketCommand &command) {
