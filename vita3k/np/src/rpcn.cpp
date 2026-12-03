@@ -18,6 +18,7 @@
 #include <np/functions.h>
 #include <np/state.h>
 
+#include <np/signaling.h>
 #include <rpcn/client.h>
 #include <util/log.h>
 
@@ -33,14 +34,26 @@ void rpcn_start(NpRpcnState &state, const std::string &host, const std::string &
     state.notified_state = SCE_NP_SERVICE_STATE_UNKNOWN;
     state.service_state = SCE_NP_SERVICE_STATE_SIGNED_IN;
     state.client = std::make_shared<rpcn::Client>();
+    state.signaling = std::make_shared<np::signaling::Manager>(state.client, npid);
+    // RPCN tells us when another player looks for our address, so the signaling can reach out too
+    state.client->set_notification_handler([signaling = std::weak_ptr(state.signaling)](rpcn::NotificationType type, const rpcn::Bytes &data) {
+        if (type != rpcn::NotificationType::SignalingHelper)
+            return;
+        std::string peer;
+        rpcn::SignalingAddr addr;
+        if (const auto manager = signaling.lock(); manager && rpcn::parse_signaling_helper(data, peer, addr))
+            manager->on_signaling_helper(peer, addr);
+    });
 
     // Connecting can take seconds; the game keeps running and sees ONLINE once the login is done
-    state.login_thread = std::thread([&state, client = state.client, host, npid, password, token] {
+    state.login_thread = std::thread([&state, client = state.client, signaling = state.signaling, host, npid, password, token] {
         LOG_INFO("RPCN: signing in to {} as {}", host, npid);
         rpcn::State result = client->connect(host);
         if (result == rpcn::State::Ok) {
             rpcn::LoginInfo info;
             result = client->login(npid, password, token, &info);
+            if (result == rpcn::State::Ok)
+                signaling->set_user_id(info.user_id);
         }
         if (result == rpcn::State::Ok) {
             state.service_state = SCE_NP_SERVICE_STATE_ONLINE;
@@ -55,6 +68,8 @@ void rpcn_start(NpRpcnState &state, const std::string &host, const std::string &
 void rpcn_stop(NpRpcnState &state) {
     if (state.login_thread.joinable())
         state.login_thread.join();
+    // Before the client goes, so peers are told the connections end
+    state.signaling.reset();
     if (state.client) {
         state.client->disconnect();
         state.client.reset();
