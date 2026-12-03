@@ -54,11 +54,11 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
-// Packet between Vita3K instances: magic, version, command, sender NPID, sender time, echoed time
+// Packet between Vita3K instances: magic, version, command, sender NPID, sender time, echoed time, session
 constexpr uint8_t MAGIC[4] = { 'V', '3', 'K', 'S' };
-constexpr uint8_t VERSION = 1;
+constexpr uint8_t VERSION = 2;
 constexpr size_t NPID_SIZE = 16;
-constexpr size_t PACKET_SIZE = 4 + 1 + 1 + NPID_SIZE + 8 + 8;
+constexpr size_t PACKET_SIZE = 4 + 1 + 1 + NPID_SIZE + 8 + 8 + 4;
 
 enum Command : uint8_t {
     CMD_CONNECT = 1,
@@ -106,6 +106,9 @@ sockaddr_in make_addr(uint32_t ip, uint16_t port) {
 Manager::Manager(std::shared_ptr<rpcn::Client> client_, std::string self_npid_)
     : client(std::move(client_))
     , self_npid(std::move(self_npid_)) {
+    // Sessions start at a value that differs between runs, so a restarted instance is never mistaken
+    // for the session it had before
+    next_session = static_cast<uint32_t>(now_us()) | 1;
     socket_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == BAD_SOCKET) {
         LOG_ERROR("Signaling: cannot create the UDP socket");
@@ -187,6 +190,7 @@ std::optional<uint32_t> Manager::activate(int32_t ctx_id, const std::string &npi
         conn = &connections.emplace(fresh.id, fresh).first->second;
     }
     conn->we_activated = true;
+    conn->local_session = next_session++;
     if (conn->status != CONN_STATUS_ACTIVE) {
         conn->status = CONN_STATUS_PENDING;
         conn->started = Clock::now();
@@ -256,7 +260,7 @@ void Manager::on_signaling_helper(const std::string &npid, const rpcn::Signaling
     send_packet(CMD_PUNCH, addr.ip, addr.port);
 }
 
-void Manager::send_packet(uint8_t command, uint32_t ip, uint16_t port, uint64_t echo) {
+void Manager::send_packet(uint8_t command, uint32_t ip, uint16_t port, uint64_t echo, uint32_t session) {
     if (sock == -1 || !ip)
         return;
     uint8_t packet[PACKET_SIZE] = {};
@@ -266,6 +270,8 @@ void Manager::send_packet(uint8_t command, uint32_t ip, uint16_t port, uint64_t 
     std::memcpy(packet + 6, self_npid.data(), std::min(self_npid.size(), NPID_SIZE));
     put_u64(packet + 6 + NPID_SIZE, now_us());
     put_u64(packet + 6 + NPID_SIZE + 8, echo);
+    for (int i = 0; i < 4; i++)
+        packet[6 + NPID_SIZE + 16 + i] = static_cast<uint8_t>(session >> (8 * i));
     const sockaddr_in to = make_addr(ip, port);
     sendto(static_cast<socket_t>(sock), reinterpret_cast<const char *>(packet), PACKET_SIZE, 0, reinterpret_cast<const sockaddr *>(&to), sizeof(to));
 }
@@ -277,6 +283,9 @@ void Manager::handle_packet(const uint8_t *data, size_t size, uint32_t ip, uint1
     const std::string npid(reinterpret_cast<const char *>(data + 6), strnlen(reinterpret_cast<const char *>(data + 6), NPID_SIZE));
     const uint64_t sent = get_u64(data + 6 + NPID_SIZE);
     const uint64_t echo = get_u64(data + 6 + NPID_SIZE + 8);
+    uint32_t session = 0;
+    for (int i = 0; i < 4; i++)
+        session |= static_cast<uint32_t>(data[6 + NPID_SIZE + 16 + i]) << (8 * i);
     if (npid.empty() || npid == self_npid)
         return;
 
@@ -299,8 +308,10 @@ void Manager::handle_packet(const uint8_t *data, size_t size, uint32_t ip, uint1
         conn->port = port;
         conn->last_received = now;
         send_packet(CMD_CONNECT_ACK, ip, port);
-        if (!conn->peer_activated) {
+        if (!conn->peer_activated || session != conn->peer_session) {
             conn->peer_activated = true;
+            conn->peer_session = session;
+            conn->mutual_reported = false;
             queue_event(*conn, EVENT_EXT_PEER_ACTIVATED);
         }
         if (conn->we_activated && conn->status == CONN_STATUS_PENDING) {
@@ -338,6 +349,7 @@ void Manager::handle_packet(const uint8_t *data, size_t size, uint32_t ip, uint1
         LOG_INFO("Signaling: {} closed the connection", npid);
         if (conn->peer_activated) {
             conn->peer_activated = false;
+            conn->peer_session = 0;
             conn->mutual_reported = false;
             queue_event(*conn, EVENT_EXT_PEER_DEACTIVATED);
         }
@@ -443,7 +455,7 @@ void Manager::run() {
                     queue_event(conn, EVENT_DEAD);
                 } else if (conn.ip && now - conn.last_sent >= CONNECT_REPEAT) {
                     conn.last_sent = now;
-                    send_packet(CMD_CONNECT, conn.ip, conn.port);
+                    send_packet(CMD_CONNECT, conn.ip, conn.port, 0, conn.local_session);
                 }
             } else if (conn.status == CONN_STATUS_ACTIVE) {
                 if (now - conn.last_received >= ACTIVE_TIMEOUT) {
