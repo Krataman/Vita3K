@@ -187,8 +187,8 @@ std::optional<uint32_t> Manager::activate(int32_t ctx_id, const std::string &npi
         conn = &connections.emplace(fresh.id, fresh).first->second;
     }
     conn->we_activated = true;
-    if (conn->status != STATUS_ACTIVE) {
-        conn->status = STATUS_PENDING;
+    if (conn->status != CONN_STATUS_ACTIVE) {
+        conn->status = CONN_STATUS_PENDING;
         conn->started = Clock::now();
         conn->last_sent = {};
     } else if (conn->peer_activated && !conn->mutual_reported) {
@@ -209,7 +209,7 @@ bool Manager::deactivate(int32_t ctx_id, uint32_t conn_id) {
         send_packet(CMD_FINISHED, conn.ip, conn.port);
     conn.we_activated = false;
     conn.mutual_reported = false;
-    conn.status = STATUS_INACTIVE;
+    conn.status = CONN_STATUS_INACTIVE;
     if (!conn.peer_activated)
         connections.erase(it);
     return true;
@@ -303,8 +303,8 @@ void Manager::handle_packet(const uint8_t *data, size_t size, uint32_t ip, uint1
             conn->peer_activated = true;
             queue_event(*conn, EVENT_EXT_PEER_ACTIVATED);
         }
-        if (conn->we_activated && conn->status == STATUS_PENDING) {
-            conn->status = STATUS_ACTIVE;
+        if (conn->we_activated && conn->status == CONN_STATUS_PENDING) {
+            conn->status = CONN_STATUS_ACTIVE;
             queue_event(*conn, EVENT_ESTABLISHED);
         }
         break;
@@ -315,8 +315,8 @@ void Manager::handle_packet(const uint8_t *data, size_t size, uint32_t ip, uint1
         conn->ip = ip;
         conn->port = port;
         conn->last_received = now;
-        if (conn->we_activated && conn->status == STATUS_PENDING) {
-            conn->status = STATUS_ACTIVE;
+        if (conn->we_activated && conn->status == CONN_STATUS_PENDING) {
+            conn->status = CONN_STATUS_ACTIVE;
             queue_event(*conn, EVENT_ESTABLISHED);
         }
         break;
@@ -341,8 +341,8 @@ void Manager::handle_packet(const uint8_t *data, size_t size, uint32_t ip, uint1
             conn->mutual_reported = false;
             queue_event(*conn, EVENT_EXT_PEER_DEACTIVATED);
         }
-        if (conn->we_activated && conn->status != STATUS_INACTIVE) {
-            conn->status = STATUS_INACTIVE;
+        if (conn->we_activated && conn->status != CONN_STATUS_INACTIVE) {
+            conn->status = CONN_STATUS_INACTIVE;
             queue_event(*conn, EVENT_DEAD);
         }
         if (!conn->we_activated)
@@ -352,7 +352,7 @@ void Manager::handle_packet(const uint8_t *data, size_t size, uint32_t ip, uint1
         return;
     }
 
-    if (conn->we_activated && conn->peer_activated && conn->status == STATUS_ACTIVE && !conn->mutual_reported) {
+    if (conn->we_activated && conn->peer_activated && conn->status == CONN_STATUS_ACTIVE && !conn->mutual_reported) {
         conn->mutual_reported = true;
         queue_event(*conn, EVENT_EXT_MUTUAL_ACTIVATED);
     }
@@ -414,7 +414,7 @@ void Manager::run() {
         {
             const std::lock_guard lock(mutex);
             for (auto &[id, conn] : connections) {
-                if (conn.we_activated && !conn.ip && conn.status == STATUS_PENDING && now - conn.last_sent >= ADDRESS_RETRY) {
+                if (conn.we_activated && !conn.ip && conn.status == CONN_STATUS_PENDING && now - conn.last_sent >= ADDRESS_RETRY) {
                     conn.last_sent = now;
                     lookups.push_back(conn.npid);
                 }
@@ -435,20 +435,20 @@ void Manager::run() {
 
         const std::lock_guard lock(mutex);
         for (auto &[id, conn] : connections) {
-            if (conn.status == STATUS_PENDING && conn.we_activated) {
+            if (conn.status == CONN_STATUS_PENDING && conn.we_activated) {
                 if (now - conn.started >= CONNECT_TIMEOUT) {
                     LOG_WARN("Signaling: could not connect to {}", conn.npid);
-                    conn.status = STATUS_INACTIVE;
+                    conn.status = CONN_STATUS_INACTIVE;
                     conn.we_activated = false;
                     queue_event(conn, EVENT_DEAD);
                 } else if (conn.ip && now - conn.last_sent >= CONNECT_REPEAT) {
                     conn.last_sent = now;
                     send_packet(CMD_CONNECT, conn.ip, conn.port);
                 }
-            } else if (conn.status == STATUS_ACTIVE) {
+            } else if (conn.status == CONN_STATUS_ACTIVE) {
                 if (now - conn.last_received >= ACTIVE_TIMEOUT) {
                     LOG_WARN("Signaling: lost the connection to {}", conn.npid);
-                    conn.status = STATUS_INACTIVE;
+                    conn.status = CONN_STATUS_INACTIVE;
                     conn.we_activated = false;
                     queue_event(conn, EVENT_DEAD);
                 } else if (now - conn.last_sent >= PING_REPEAT) {
