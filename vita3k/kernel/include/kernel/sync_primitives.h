@@ -57,9 +57,36 @@ struct CallbackRegistration {
 
 class TimerService;
 
-// The event part of simple events and timers: a bit pattern, the user data of the last set, and the
-// waits for bits of the pattern.
-class Event : public WithClass<Event, Waitable> {
+// An object callbacks register to, with its registrations
+class RegisterCallback : public WithClass<RegisterCallback, Waitable> {
+public:
+    // Registers callback, which the object's notifications then reach with notify_id. One callback can
+    // be registered more than once.
+    SceInt32 register_callback(KernelState &kernel, CallbackRef callback, SceUID notify_id);
+    // Removes the first registration of the callback
+    SceInt32 unregister_callback(SceUID callback_id);
+    // Removes every registration
+    SceInt32 unregister_callbacks();
+
+protected:
+    using WithClass::WithClass;
+    ~RegisterCallback() override;
+
+    // Notifies the registered callbacks with arg and drops the ones that are gone, with the lock held
+    // through guard. The waits with callbacks on other objects end with the lock let go, so the object
+    // can change before it returns.
+    void notify_event_callbacks(std::unique_lock<std::mutex> &guard, SceInt32 arg);
+    // Takes registration off the object and frees it
+    void drop_registration(CallbackRegistration &registration);
+
+    // In callback UID order. The object owns them: register_callback makes each with new, and
+    // drop_registration frees it.
+    IntrusiveList<CallbackRegistration, MemberLink<&CallbackRegistration::event_link>> registrations;
+};
+
+// The event part of simple events, message pipes and timers: a bit pattern, the user data of the
+// last set, and the waits for bits of the pattern.
+class Event : public WithClass<Event, RegisterCallback> {
 public:
     const bool auto_reset;
 
@@ -80,17 +107,9 @@ public:
     SceInt32 get_pattern(SceUInt32 &result);
     // Fills info with what the event's info reports, or returns UNKNOWN_EVENT_ID if it was deleted.
     SceInt32 info(SceKernelEventInfo &info);
-    // Registers callback, which the event's notifications then reach with notify_id. One callback can
-    // be registered more than once.
-    SceInt32 register_callback(KernelState &kernel, CallbackRef callback, SceUID notify_id);
-    // Removes the first registration of the callback
-    SceInt32 unregister_callback(SceUID callback_id);
-    // Removes every registration
-    SceInt32 unregister_callbacks();
 
 protected:
     Event(SceUInt32 attr, const char *name, SceUInt32 init_pattern, SceUInt64 init_user_data);
-    ~Event() override;
 
     void end_waits(SceUID deleter, std::unique_lock<std::mutex> &guard) override;
     // Takes the event if wait_pattern matches, or returns SCE_KERNEL_ERROR_EVENT_COND. The lock must be held.
@@ -103,22 +122,17 @@ protected:
     void fire(SceUInt32 set_pattern, SceUInt64 user_data, bool is_set);
     // Gives the event's bits to the waits they match.
     void serve() override;
-    // Notifies the registered callbacks with arg and drops the ones that are gone, with the lock held
-    // through guard. The waits with callbacks on other objects end with the lock let go, so the event
-    // can change before it returns.
-    void notify_event_callbacks(std::unique_lock<std::mutex> &guard, SceInt32 arg);
-    // Takes registration off the event and frees it
-    void drop_registration(CallbackRegistration &registration);
 
     // Guarded by the lock
     SceUInt32 pattern;
     SceUInt64 last_user_data;
-    // In callback UID order. The event owns them: register_callback makes each with new, and
-    // drop_registration frees it.
-    IntrusiveList<CallbackRegistration, MemberLink<&CallbackRegistration::event_link>> registrations;
 };
 
-class SimpleEvent final : public WithUidClass<SimpleEvent, Event, UidClass::simple_event> {
+class SimpleEvent final : public WithClass<SimpleEvent, Event> {
+public:
+    static constexpr UidClass uid_class = UidClass::simple_event;
+
+private:
     friend class Ref<SimpleEvent>;
 
     SimpleEvent(SceUInt32 attr, const char *name, SceUInt32 init_pattern, SceUID creator);
@@ -136,7 +150,17 @@ using SimpleEventRef = Ref<SimpleEvent>;
 
 using EventRef = Ref<Event>;
 
-class Timer final : public WithUidClass<Timer, Event, UidClass::timer> {
+// The CPU timer class, the parent of the timer class
+class CpuTimer : public WithClass<CpuTimer, Event> {
+protected:
+    using WithClass::WithClass;
+};
+
+class Timer final : public WithClass<Timer, CpuTimer> {
+public:
+    static constexpr UidClass uid_class = UidClass::timer;
+
+private:
     friend class Ref<Timer>;
     friend class TimerService;
 
@@ -224,7 +248,11 @@ private:
     std::thread thread;
 };
 
-class Semaphore final : public WithUidClass<Semaphore, Waitable, UidClass::semaphore> {
+class Semaphore final : public WithClass<Semaphore, Waitable> {
+public:
+    static constexpr UidClass uid_class = UidClass::semaphore;
+
+private:
     friend class Ref<Semaphore>;
 
     Semaphore(SceUInt32 attr, const char *name, SceInt32 init_val, SceInt32 max_val);
@@ -349,7 +377,11 @@ inline std::atomic_ref<std::uint64_t> lw_owner_and_waits(SceKernelLwMutexWork &w
 }
 
 // A mutex whose owner and lock count live in its work area in guest memory
-class LwMutex final : public WithUidClass<LwMutex, CondMutex, UidClass::lw_mutex> {
+class LwMutex final : public WithClass<LwMutex, CondMutex> {
+public:
+    static constexpr UidClass uid_class = UidClass::lw_mutex;
+
+private:
     friend class Ref<LwMutex>;
 
     LwMutex(SceUInt32 attr, const char *name, SceInt32 init_count, Ptr<SceKernelLwMutexWork> workarea);
@@ -374,7 +406,11 @@ private:
     SceInt32 lock_again(MemState &mem, const SceKernelLwMutexWork &copy, SceInt32 count);
 };
 
-class HeavyMutex final : public WithUidClass<HeavyMutex, Mutex, UidClass::mutex> {
+class HeavyMutex final : public WithClass<HeavyMutex, Mutex> {
+public:
+    static constexpr UidClass uid_class = UidClass::mutex;
+
+private:
     friend class Ref<HeavyMutex>;
 
     HeavyMutex(SceUInt32 attr, const char *name, SceInt32 init_count, ThreadStateRef thread, int ceiling);
@@ -386,7 +422,11 @@ public:
 
 using MutexRef = Ref<Mutex>;
 
-class RWLock final : public WithUidClass<RWLock, Waitable, UidClass::rw_lock> {
+class RWLock final : public WithClass<RWLock, Waitable> {
+public:
+    static constexpr UidClass uid_class = UidClass::rw_lock;
+
+private:
     friend class Ref<RWLock>;
 
     RWLock(SceUInt32 attr, const char *name);
@@ -436,7 +476,11 @@ private:
 
 using RWLockRef = Ref<RWLock>;
 
-class EventFlag final : public WithUidClass<EventFlag, Waitable, UidClass::event_flag> {
+class EventFlag final : public WithClass<EventFlag, Waitable> {
+public:
+    static constexpr UidClass uid_class = UidClass::event_flag;
+
+private:
     friend class Ref<EventFlag>;
 
     EventFlag(SceUInt32 attr, const char *name, SceUInt32 init_pattern);
@@ -545,7 +589,11 @@ private:
     bool lightweight() const { return get_uid_class() == UidClass::lw_cond; }
 };
 
-class LwCond final : public WithUidClass<LwCond, Condvar, UidClass::lw_cond> {
+class LwCond final : public WithClass<LwCond, Condvar> {
+public:
+    static constexpr UidClass uid_class = UidClass::lw_cond;
+
+private:
     friend class Ref<LwCond>;
 
     LwCond(SceUInt32 attr, const char *name, Ref<LwMutex> associated_mutex, Ptr<SceKernelLwCondWork> workarea);
@@ -558,10 +606,14 @@ public:
     const Ptr<SceKernelLwCondWork> workarea;
 };
 
-class HeavyCond final : public WithUidClass<HeavyCond, Condvar, UidClass::cond> {
+class HeavyCond final : public WithClass<HeavyCond, Condvar> {
+public:
+    static constexpr UidClass uid_class = UidClass::cond;
+
+private:
     friend class Ref<HeavyCond>;
 
-    using WithUidClass::WithUidClass;
+    using WithClass::WithClass;
 
 public:
     // Fills info with what the condition variable's info reports, or returns UNKNOWN_COND_ID if it was
@@ -580,27 +632,30 @@ struct MsgPipeVector {
 // How far a message pipe send or receive got, kept in the caller's frame so that whoever moves
 // bytes carries it on
 struct MsgPipeTransfer {
-    std::span<const MsgPipeVector> pieces;
     MemState *mem;
+    // The guest list of pieces, read one piece at a time as the bytes move
+    Ptr<const MsgPipeVector> vectors;
+    SceUInt32 count;
     // Where the caller gets the size moved, or null
-    SceSize *size;
+    Ptr<SceSize> size;
     SceSize total;
     SceSize left;
     bool full;
-    // The piece the next byte goes to or comes from, and how far into it
-    std::size_t piece = 0;
+    // The piece the next byte goes to or comes from, how far into it, and the index of the next one
+    MsgPipeVector current{};
     SceSize offset = 0;
+    SceUInt32 next = 0;
 
-    MsgPipeTransfer(MemState &mem, std::span<const MsgPipeVector> pieces, SceSize *size, SceSize total, bool full);
+    MsgPipeTransfer(MemState &mem, Ptr<const MsgPipeVector> vectors, SceUInt32 count, Ptr<SceSize> size, SceSize total, bool full);
     // Returns whether it moved what its mode asks for
     bool done() const;
     // Returns whether it moved part of its bytes, which keeps it at the head of its queue
     bool keeps_place() const;
-    // Returns the guest bytes at its position, at most n and within one piece
-    std::span<std::byte> run(SceSize n);
+    // Steps over the moved and empty pieces, false when the next piece can't be read
+    bool seek();
     void advance(SceSize n);
-    // Writes the size moved so far for the caller
-    void report() const;
+    // Writes the size moved so far for the caller, false when the word isn't all mapped
+    bool report() const;
 };
 
 // A message pipe send in progress
@@ -613,34 +668,40 @@ struct MsgPipeReceiver : MsgPipeTransfer {
     // A DONT_REMOVE receive, which copies bytes without taking them
     bool peek;
 
-    MsgPipeReceiver(MemState &mem, std::span<const MsgPipeVector> pieces, SceSize *size, SceSize total, bool full, bool peek);
+    MsgPipeReceiver(MemState &mem, Ptr<const MsgPipeVector> vectors, SceUInt32 count, Ptr<SceSize> size, SceSize total, bool full, bool peek);
 };
 
-class MsgPipe final : public WithUidClass<MsgPipe, Event, UidClass::msg_pipe> {
+class MsgPipe final : public WithClass<MsgPipe, Event> {
+public:
+    static constexpr UidClass uid_class = UidClass::msg_pipe;
+
+private:
     friend class Ref<MsgPipe>;
 
     MsgPipe(SceUInt32 attr, const char *name, SceSize buf_size, SceUID creator);
 
 public:
-    // Returns the error a create with these arguments gets, or SCE_KERNEL_OK
-    static SceInt32 check_create(const char *name, SceUInt32 type, SceUInt32 attr, SceSize buf_size);
+    // Returns the error a create with these arguments gets, or SCE_KERNEL_OK. opt_size is the size
+    // word of the option, 0 without one.
+    static SceInt32 check_create(const char *name, SceUInt32 type, SceUInt32 attr, SceSize buf_size, SceSize opt_size);
 
     // Both move the bytes of the pieces in order, waiting until a FULL call moved all of them or an
-    // ASAP call any. The size moved so far is kept in size, which may be null.
-    SceInt32 receive(ThreadState &thread, MemState &mem, SceUInt32 wait_mode, std::span<const MsgPipeVector> pieces, SceSize *size, SceUInt32 *timeout, bool callbacks);
-    SceInt32 send(ThreadState &thread, MemState &mem, SceUInt32 wait_mode, std::span<const MsgPipeVector> pieces, SceSize *size, SceUInt32 *timeout, bool callbacks);
+    // ASAP call any. The size moved so far is kept in size, which may be null, and a DONT_WAIT call
+    // ends at once like a try and writes no size.
+    SceInt32 receive(ThreadState &thread, MemState &mem, SceUInt32 wait_mode, Ptr<const MsgPipeVector> vectors, SceUInt32 count, Ptr<SceSize> size, SceUInt32 *timeout, bool callbacks);
+    SceInt32 send(ThreadState &thread, MemState &mem, SceUInt32 wait_mode, Ptr<const MsgPipeVector> vectors, SceUInt32 count, Ptr<SceSize> size, SceUInt32 *timeout, bool callbacks);
     // Both move what they can at once, without waiting
-    SceInt32 try_receive(ThreadState &thread, MemState &mem, SceUInt32 wait_mode, std::span<const MsgPipeVector> pieces, SceSize *size);
-    SceInt32 try_send(ThreadState &thread, MemState &mem, SceUInt32 wait_mode, std::span<const MsgPipeVector> pieces, SceSize *size);
+    SceInt32 try_receive(ThreadState &thread, MemState &mem, SceUInt32 wait_mode, Ptr<const MsgPipeVector> vectors, SceUInt32 count, Ptr<SceSize> size);
+    SceInt32 try_send(ThreadState &thread, MemState &mem, SceUInt32 wait_mode, Ptr<const MsgPipeVector> vectors, SceUInt32 count, Ptr<SceSize> size);
     SceInt32 cancel(SceUInt32 *num_send_wait_threads, SceUInt32 *num_receive_wait_threads);
     // Fills info with what the message pipe's info reports, or returns UNKNOWN_MSG_PIPE_ID if it was
     // deleted.
     SceInt32 info(SceKernelMppInfo &info) const;
 
 private:
-    // Returns the size of the pieces together, or the error for a piece with no buffer, pieces past
-    // the capacity or a piece that isn't mapped
-    std::expected<SceSize, SceInt32> check_pieces(const MemState &mem, std::span<const MsgPipeVector> pieces) const;
+    // Returns the size of the pieces together, or the error for a piece that can't be read, a piece
+    // with no buffer or pieces past the capacity
+    std::expected<SceSize, SceInt32> check_pieces(const MemState &mem, Ptr<const MsgPipeVector> vectors, SceUInt32 count) const;
     void waiter_added(ThreadState &thread) override;
     bool queues_behind_head(const ThreadState &thread) const override;
     void wait_ended(ThreadState &thread, SceInt32 result) override;
@@ -652,17 +713,21 @@ private:
     ThreadState *first_sender();
     ThreadState *first_receiver();
     // Moves the sender's bytes to the waiting receivers, then puts the rest into the pipe. Returns
-    // whether the sender is done.
-    bool give(MsgPipeSender &sender);
+    // INVALID_MEMORY_ACCESS when a piece of either side or the receiver's size can't be reached, with
+    // the bytes before it moved and the receiver still waiting.
+    SceInt32 give(MsgPipeSender &sender);
     // Moves bytes to the receiver from the pipe, then from the waiting senders, which put their rest
-    // into the pipe. Returns whether the receiver is done.
-    bool take(MsgPipeReceiver &receiver);
-    // Copies n bytes from the sender's pieces into the ring, and moves the sender on if commit
-    void copy_pieces_to_ring(MsgPipeSender &sender, SceSize n, bool commit);
-    // Copies n bytes from the ring into the receiver's pieces
-    void copy_ring_to_pieces(MsgPipeReceiver &receiver, SceSize n);
-    // Puts as much of the sender's rest into the pipe as its mode allows
-    void fill(MsgPipeSender &sender);
+    // into the pipe. Returns INVALID_MEMORY_ACCESS like give(), for the sender's pieces and size.
+    SceInt32 take(MsgPipeReceiver &receiver);
+    // Copies n bytes from the sender's pieces into the ring, and moves the sender on if commit. A
+    // piece is copied all or nothing, and false means one couldn't be read.
+    bool copy_pieces_to_ring(MsgPipeSender &sender, SceSize n, bool commit);
+    // Copies n bytes from the ring into the receiver's pieces. False means one couldn't be written,
+    // with its mapped part written and its bytes left in the ring.
+    bool copy_ring_to_pieces(MsgPipeReceiver &receiver, SceSize n);
+    // Puts as much of the sender's rest into the pipe as its mode allows, false like
+    // copy_pieces_to_ring()
+    bool fill(MsgPipeSender &sender);
     // Returns the bytes a receive can get at once, the pipe's and those the waiting senders still have
     SceSize available() const;
     // Returns whether a new call with request goes ahead of the calls already waiting on its side
