@@ -46,9 +46,9 @@ constexpr uint16_t SIGNALING_PORT = 3658; // host port of the emulator's signali
 constexpr uint16_t P2P_PORT = 3658; // the console's P2P port, reported to games as the peer's port
 
 enum ConnectionStatus : int32_t {
-    STATUS_INACTIVE = 0,
-    STATUS_PENDING = 1,
-    STATUS_ACTIVE = 2,
+    CONN_STATUS_INACTIVE = 0,
+    CONN_STATUS_PENDING = 1,
+    CONN_STATUS_ACTIVE = 2,
 };
 
 // Events passed to the games' signaling handlers (same values as on the PS3; checked against
@@ -71,7 +71,7 @@ struct PendingEvent {
 };
 
 struct ConnectionInfo {
-    int32_t status = STATUS_INACTIVE;
+    int32_t status = CONN_STATUS_INACTIVE;
     std::string npid;
     uint32_t ip = 0; // network byte order
     uint32_t rtt_us = 0;
@@ -111,7 +111,7 @@ private:
         std::string npid;
         uint32_t ip = 0;
         uint16_t port = 0; // host byte order, the peer's signaling port
-        int32_t status = STATUS_INACTIVE;
+        int32_t status = CONN_STATUS_INACTIVE;
         bool we_activated = false;
         bool peer_activated = false;
         bool mutual_reported = false;
