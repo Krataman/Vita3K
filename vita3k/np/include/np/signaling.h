@@ -116,6 +116,10 @@ private:
         bool peer_activated = false;
         bool mutual_reported = false;
         bool addr_requested = false;
+        // Every activation gets a new session, so a peer that connects again after an earlier session
+        // ended is seen as a new activation even if the end of the old one was never noticed here
+        uint32_t local_session = 0;
+        uint32_t peer_session = 0;
         std::chrono::steady_clock::time_point started;
         std::chrono::steady_clock::time_point last_sent;
         std::chrono::steady_clock::time_point last_received;
@@ -132,6 +136,7 @@ private:
     std::vector<PendingEvent> events;
     int32_t next_ctx_id = 1;
     uint32_t next_conn_id = 1;
+    uint32_t next_session = 1;
 
     intptr_t sock = -1;
     std::thread thread;
@@ -139,7 +144,7 @@ private:
     std::chrono::steady_clock::time_point last_helper;
 
     void run();
-    void send_packet(uint8_t command, uint32_t ip, uint16_t port, uint64_t echo = 0);
+    void send_packet(uint8_t command, uint32_t ip, uint16_t port, uint64_t echo = 0, uint32_t session = 0);
     void handle_packet(const uint8_t *data, size_t size, uint32_t ip, uint16_t port);
     void send_helper_packet();
     void queue_event(const Connection &conn, int32_t event, int32_t error = 0);
