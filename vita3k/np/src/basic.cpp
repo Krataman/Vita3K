@@ -95,6 +95,16 @@ bool Friends::on_notification(rpcn::NotificationType type, const rpcn::Bytes &da
         }
         break;
     }
+    case rpcn::NotificationType::MessageReceived: {
+        rpcn::Message m;
+        if (!rpcn::parse_message_received(data, npid, m) || m.subject != IN_GAME_DATA_SUBJECT)
+            return false;
+        if (sending && m.com_id == std::string(com_id.begin(), com_id.end())) {
+            LOG_INFO("NP Basic: in-game data message from {} ({} bytes)", npid, m.data.size());
+            events.push_back(Event{ Event::InGameData, npid, 0, {}, std::move(m.data) });
+        }
+        break;
+    }
     case rpcn::NotificationType::FriendQuery:
         if (rpcn::parse_friend_npid(data, npid))
             LOG_INFO("NP Basic: {} sent a friend request", npid);

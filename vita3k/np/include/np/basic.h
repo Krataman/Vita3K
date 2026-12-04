@@ -49,15 +49,20 @@ enum OnlineStatus : int32_t {
 
 using ComId = std::array<uint8_t, 12>;
 
+// Subject that marks an RPCN message as an NpBasic in-game data message between Vita3K instances
+constexpr const char *IN_GAME_DATA_SUBJECT = "vita3k:in-game-data";
+
 struct Event {
     enum Kind {
         FriendList,
         OnlineStatus,
         GamePresence,
+        InGameData,
     } kind;
     std::string npid;
     int32_t value = 0; // FriendListEvent or OnlineStatus
     rpcn::Presence presence;
+    rpcn::Bytes data; // InGameData
 };
 
 class Friends {
