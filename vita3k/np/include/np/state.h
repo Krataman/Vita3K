@@ -89,10 +89,20 @@ struct NpTusState {
     std::unordered_map<SceUID, NpTusRequest> requests;
 };
 
+// Filled by the thread that asks RPCN for a ticket
+struct NpAuthTicketResult {
+    std::mutex mutex;
+    bool done = false;
+    int result = 0; // ticket size, or a negative error code
+    std::vector<uint8_t> ticket;
+};
+
 struct NpAuthRequest {
     Address ticket_cb = 0;
     Address cb_arg = 0;
     bool pending = true;
+    // Set when the ticket comes from RPCN; without it the old fake 1-byte ticket is reported
+    std::shared_ptr<NpAuthTicketResult> rpcn;
 };
 
 struct NpAuthState {

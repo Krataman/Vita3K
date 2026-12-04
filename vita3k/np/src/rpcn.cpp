@@ -21,6 +21,10 @@
 #include <rpcn/client.h>
 #include <util/log.h>
 
+// The console's error for a failed ticket request is not known. SCE_NP_MANAGER_ERROR_ABORTED is negative and in the
+// NP range, which is what games check.
+static constexpr uint32_t SCE_NP_AUTH_ERROR_RPCN_FAILED = 0x80550507;
+
 void rpcn_start(NpRpcnState &state, const std::string &host, const std::string &npid, const std::string &password, const std::string &token) {
     rpcn_stop(state);
 
@@ -71,4 +75,42 @@ SceNpServiceState rpcn_service_state(NpRpcnState &state) {
 
 NpRpcnState::~NpRpcnState() {
     rpcn_stop(*this);
+}
+
+std::shared_ptr<NpAuthTicketResult> rpcn_request_ticket(NpRpcnState &state, const std::string &service_id, std::vector<uint8_t> cookie) {
+    if (!state.active || !state.client || state.service_state != SCE_NP_SERVICE_STATE_ONLINE)
+        return nullptr;
+
+    auto result = std::make_shared<NpAuthTicketResult>();
+    // The thread owns shared pointers only, so it can outlive the request and the sign in
+    std::thread([client = state.client, result, service_id, cookie = std::move(cookie)] {
+        rpcn::Writer w;
+        w.put_string(service_id);
+        w.put_rawdata(cookie);
+        const auto reply = client->request(rpcn::CommandType::RequestTicket, w.data);
+
+        std::vector<uint8_t> ticket;
+        bool ok = false;
+        if (reply) {
+            rpcn::Reader r(*reply);
+            const auto error = static_cast<rpcn::ErrorType>(r.get<uint8_t>());
+            ticket = r.get_rawdata();
+            ok = error == rpcn::ErrorType::NoError && !r.is_error() && !ticket.empty();
+            if (!ok)
+                LOG_ERROR("RPCN: ticket request for {} failed: {}", service_id, rpcn::to_string(error));
+        } else {
+            LOG_ERROR("RPCN: no reply to the ticket request for {}", service_id);
+        }
+
+        const std::lock_guard lock(result->mutex);
+        if (ok) {
+            LOG_INFO("RPCN: got a ticket for {} ({} bytes)", service_id, ticket.size());
+            result->result = static_cast<int>(ticket.size());
+            result->ticket = std::move(ticket);
+        } else {
+            result->result = static_cast<int>(SCE_NP_AUTH_ERROR_RPCN_FAILED);
+        }
+        result->done = true;
+    }).detach();
+    return result;
 }
