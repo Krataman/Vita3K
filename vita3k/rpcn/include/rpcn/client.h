@@ -122,6 +122,15 @@ bool parse_friend_status(const Bytes &notification, std::string &npid, bool &onl
 bool parse_friend_npid(const Bytes &notification, std::string &npid);
 bool parse_friend_presence(const Bytes &notification, std::string &npid, Presence &presence);
 
+// A message between players (RPCN SendMessage / MessageReceived, protobuf MessageDetails)
+struct Message {
+    std::string com_id; // "NPWR02031_00"
+    std::string subject;
+    std::string body;
+    Bytes data;
+};
+bool parse_message_received(const Bytes &notification, std::string &from, Message &message);
+
 struct LoginInfo {
     std::string online_name;
     std::string avatar_url;
@@ -152,6 +161,8 @@ public:
     std::optional<SignalingAddr> request_signaling_infos(std::string_view npid);
     // Shows a presence to the friends of the signed in player. Waits for the reply.
     bool set_presence(const Presence &presence);
+    // Sends a message to friends. Waits for the reply.
+    bool send_message(const Message &message, const std::vector<std::string> &npids);
     // IPv4 address of the server (network byte order), for the UDP signaling helper on port 3657
     uint32_t server_ipv4() const { return server_ip; }
 

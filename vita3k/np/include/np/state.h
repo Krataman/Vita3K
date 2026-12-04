@@ -129,10 +129,12 @@ struct NpBasicHandlers {
     Address friend_list = 0; // (int event, const SceNpId *npid, void *userdata)
     Address online_status = 0; // (const SceNpId *npid, int status, void *userdata)
     Address game_presence = 0; // (const SceNpId *npid, const SceNpBasicGamePresence *presence, void *userdata)
+    Address in_game_data = 0; // (const SceNpId *from, const SceNpBasicInGameDataMessage *message, void *userdata)
     Address userdata = 0;
     // Guest memory for the arguments, allocated on first use
     Address npid_buffer = 0;
     Address presence_buffer = 0;
+    Address message_buffer = 0;
 };
 
 // Connection to an RPCN server, used when "PSN Signed In" and "Use this account in games" are both on

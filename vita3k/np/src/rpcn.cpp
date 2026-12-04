@@ -143,3 +143,9 @@ void rpcn_set_presence(NpRpcnState &state, const rpcn::Presence &presence) {
     // The thread owns the client, so it can outlive the sign in
     std::thread([client = state.client, presence] { client->set_presence(presence); }).detach();
 }
+
+void rpcn_send_message(NpRpcnState &state, const rpcn::Message &message, const std::vector<std::string> &npids) {
+    if (!state.active || !state.client || state.service_state != SCE_NP_SERVICE_STATE_ONLINE)
+        return;
+    std::thread([client = state.client, message, npids] { client->send_message(message, npids); }).detach();
+}
