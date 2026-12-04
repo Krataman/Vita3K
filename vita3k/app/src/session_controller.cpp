@@ -18,6 +18,12 @@
 #include <app/functions.h>
 #include <app/session_controller.h>
 
+#include <np/basic.h>
+#include <np/state.h>
+#include <util/log.h>
+
+#include <algorithm>
+
 #include <audio/state.h>
 #include <ctrl/state.h>
 #include <display/state.h>
@@ -246,6 +252,44 @@ void AppSessionController::stop(const AppSessionStopReason reason) {
 const std::string AppSessionController::get_active_app_title() {
     std::lock_guard<std::mutex> lock(mutex);
     return emuenv.current_app_title;
+}
+
+std::vector<SocialFriend> AppSessionController::get_friends() {
+    std::vector<SocialFriend> out;
+    const auto friends = emuenv.np.rpcn.friends;
+    if (!emuenv.np.rpcn.active || !friends)
+        return out;
+    for (const auto &f : friends->list()) {
+        SocialFriend s;
+        s.npid = f.npid;
+        s.online = f.online;
+        s.in_game = f.online && f.presence.com_id[0] != 0;
+        s.title = f.presence.title;
+        s.status = f.presence.status;
+        out.push_back(std::move(s));
+    }
+    // Friends in a game first, then online, then by name
+    std::sort(out.begin(), out.end(), [](const SocialFriend &a, const SocialFriend &b) {
+        if (a.in_game != b.in_game)
+            return a.in_game;
+        if (a.online != b.online)
+            return a.online;
+        return a.npid < b.npid;
+    });
+    return out;
+}
+
+bool AppSessionController::join_friend(const std::string &npid) {
+    const auto friends = emuenv.np.rpcn.friends;
+    rpcn::Presence presence;
+    if (!emuenv.np.rpcn.active || !friends || !friends->presence(npid, presence))
+        return false;
+    auto &events = emuenv.np.system_events;
+    const std::lock_guard lock(events.mutex);
+    events.app_events.push_back(NpAppEvent{ 3, npid, presence.com_id });
+    events.pending_np_messages++;
+    LOG_INFO("Joining {} from the menu", npid);
+    return true;
 }
 
 void AppSessionController::set_pause_state_changed_callback(std::function<void()> callback) {

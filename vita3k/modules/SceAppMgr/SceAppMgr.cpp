@@ -19,6 +19,7 @@
 
 #include <io/state.h>
 #include <kernel/state.h>
+#include <np/state.h>
 #include <packages/sfo.h>
 #include <renderer/state.h>
 #include <util/tracy.h>
@@ -28,6 +29,16 @@ TRACY_MODULE_NAME(SceAppMgr);
 EXPORT(SceInt32, __sceAppMgrGetAppState, SceAppMgrAppState *appState, SceUInt32 sizeofSceAppMgrAppState, SceUInt32 buildVersion) {
     TRACY_FUNC(__sceAppMgrGetAppState, appState, sizeofSceAppMgrAppState, buildVersion);
     memset(appState, 0, sizeofSceAppMgrAppState);
+    {
+        // Events from the emulator's NP menu; games only ask for system events when this says some are waiting
+        auto &events = emuenv.np.system_events;
+        const std::lock_guard lock(events.mutex);
+        if (events.pending_np_messages > 0 || !events.app_events.empty()) {
+            appState->systemEventNum = events.pending_np_messages;
+            appState->appEventNum = static_cast<SceUInt32>(events.app_events.size());
+            return 0;
+        }
+    }
 
     return STUBBED("Set to 0.");
 }
@@ -548,6 +559,16 @@ EXPORT(int, _sceAppMgrReceiveShellEvent) {
 
 EXPORT(int, _sceAppMgrReceiveSystemEvent, SceAppMgrSystemEvent *systemEvent) {
     TRACY_FUNC(_sceAppMgrReceiveSystemEvent, systemEvent);
+    {
+        // A message for the game from the emulator's NP menu (e.g. joining a friend)
+        auto &events = emuenv.np.system_events;
+        const std::lock_guard lock(events.mutex);
+        if (events.pending_np_messages > 0) {
+            events.pending_np_messages--;
+            systemEvent->systemEvent = SCE_APPMGR_SYSTEMEVENT_ON_NP_MESSAGE_ARRIVED;
+            return 0;
+        }
+    }
     systemEvent->systemEvent = SCE_APPMGR_SYSTEMEVENT_ON_RESUME;
     return UNIMPLEMENTED();
 }

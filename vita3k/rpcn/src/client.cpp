@@ -602,11 +602,12 @@ State Client::login(std::string_view npid, std::string_view password, std::strin
         FriendInfo f;
         f.npid = r.get_string(false);
         f.online = r.get<uint8_t>() != 0;
-        r.get_bytes(12); // communication id of the presence
-        r.get_string(true); // presence title
-        r.get_string(true); // presence status
-        r.get_string(true); // presence comment
-        r.get_rawdata(); // presence data
+        const Bytes com_id = r.get_bytes(f.presence.com_id.size());
+        std::copy_n(com_id.begin(), std::min(com_id.size(), f.presence.com_id.size()), f.presence.com_id.begin());
+        f.presence.title = r.get_string(true);
+        f.presence.status = r.get_string(true);
+        f.presence.comment = r.get_string(true);
+        f.presence.data = r.get_rawdata();
         parsed.friends.push_back(std::move(f));
     }
     for (auto *list : { &parsed.requests_sent, &parsed.requests_received, &parsed.blocked }) {
@@ -745,6 +746,118 @@ std::optional<SignalingAddr> Client::request_signaling_infos(std::string_view np
     if (r.is_error())
         return std::nullopt;
     return parse_signaling_addr(data.data(), data.size());
+}
+
+bool parse_friend_new(const Bytes &notification, std::string &npid, bool &online) {
+    Reader r(notification);
+    online = r.get<uint8_t>() != 0;
+    npid = r.get_string(false);
+    return !r.is_error();
+}
+
+bool parse_friend_status(const Bytes &notification, std::string &npid, bool &online) {
+    Reader r(notification);
+    online = r.get<uint8_t>() != 0;
+    r.get<uint64_t>(); // timestamp
+    npid = r.get_string(false);
+    return !r.is_error();
+}
+
+bool parse_friend_npid(const Bytes &notification, std::string &npid) {
+    Reader r(notification);
+    npid = r.get_string(false);
+    return !r.is_error();
+}
+
+bool parse_friend_presence(const Bytes &notification, std::string &npid, Presence &presence) {
+    Reader r(notification);
+    npid = r.get_string(false);
+    const Bytes com_id = r.get_bytes(presence.com_id.size());
+    std::copy_n(com_id.begin(), std::min(com_id.size(), presence.com_id.size()), presence.com_id.begin());
+    presence.title = r.get_string(true);
+    presence.status = r.get_string(true);
+    presence.comment = r.get_string(true);
+    presence.data = r.get_rawdata();
+    return !r.is_error();
+}
+
+namespace {
+
+void put_varint(Bytes &out, uint64_t value) {
+    while (value >= 0x80) {
+        out.push_back(static_cast<uint8_t>(value | 0x80));
+        value >>= 7;
+    }
+    out.push_back(static_cast<uint8_t>(value));
+}
+
+void put_pb_bytes(Bytes &out, uint32_t field, const uint8_t *data, size_t size) {
+    put_varint(out, (field << 3) | 2);
+    put_varint(out, size);
+    out.insert(out.end(), data, data + size);
+}
+
+} // namespace
+
+bool Client::set_presence(const Presence &presence) {
+    // SetPresenceRequest { string title = 1; string status = 2; string comment = 3; bytes data = 4; }
+    Bytes pb;
+    put_pb_bytes(pb, 1, reinterpret_cast<const uint8_t *>(presence.title.data()), presence.title.size());
+    put_pb_bytes(pb, 2, reinterpret_cast<const uint8_t *>(presence.status.data()), presence.status.size());
+    put_pb_bytes(pb, 3, reinterpret_cast<const uint8_t *>(presence.comment.data()), presence.comment.size());
+    put_pb_bytes(pb, 4, presence.data.data(), presence.data.size());
+    Writer w;
+    w.data.insert(w.data.end(), presence.com_id.begin(), presence.com_id.end());
+    w.put_rawdata(pb);
+    const auto reply = request(CommandType::SetPresence, w.data);
+    if (!reply || reply->empty() || (*reply)[0] != static_cast<uint8_t>(ErrorType::NoError)) {
+        LOG_WARN("RPCN: setting the presence failed");
+        return false;
+    }
+    return true;
+}
+
+bool parse_message_received(const Bytes &notification, std::string &from, Message &message) {
+    Reader r(notification);
+    from = r.get_string(false);
+    const Bytes details = r.get_rawdata();
+    if (r.is_error())
+        return false;
+    // MessageDetails { string communicationId = 1; ... string subject = 6; string body = 7; bytes data = 8; }
+    return for_each_field(details.data(), details.size(), [&](uint32_t field, uint32_t wire, const uint8_t *value, uint64_t len) {
+        if (wire != 2)
+            return;
+        const std::string text(reinterpret_cast<const char *>(value), len);
+        switch (field) {
+        case 1: message.com_id = text; break;
+        case 6: message.subject = text; break;
+        case 7: message.body = text; break;
+        case 8: message.data.assign(value, value + len); break;
+        default: break;
+        }
+    });
+}
+
+bool Client::send_message(const Message &message, const std::vector<std::string> &npids) {
+    // MessageDetails, main type 0 (data attachment) by leaving it out
+    Bytes details;
+    put_pb_bytes(details, 1, reinterpret_cast<const uint8_t *>(message.com_id.data()), message.com_id.size());
+    put_pb_bytes(details, 6, reinterpret_cast<const uint8_t *>(message.subject.data()), message.subject.size());
+    put_pb_bytes(details, 7, reinterpret_cast<const uint8_t *>(message.body.data()), message.body.size());
+    put_pb_bytes(details, 8, message.data.data(), message.data.size());
+    // SendMessageRequest { bytes message = 1; repeated string npids = 2; }
+    Bytes pb;
+    put_pb_bytes(pb, 1, details.data(), details.size());
+    for (const auto &npid : npids)
+        put_pb_bytes(pb, 2, reinterpret_cast<const uint8_t *>(npid.data()), npid.size());
+    Writer w;
+    w.put_rawdata(pb);
+    const auto reply = request(CommandType::SendMessage, w.data);
+    if (!reply || reply->empty() || (*reply)[0] != static_cast<uint8_t>(ErrorType::NoError)) {
+        LOG_WARN("RPCN: sending a message failed");
+        return false;
+    }
+    return true;
 }
 
 } // namespace rpcn

@@ -22,7 +22,9 @@
 
 #include <mem/util.h> // Address.
 
+#include <array>
 #include <atomic>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -119,6 +121,24 @@ namespace np::signaling {
 class Manager;
 } // namespace np::signaling
 
+namespace np::basic {
+class Friends;
+} // namespace np::basic
+
+// What sceNpBasicRegisterHandler gave: the handler table (sdkVersion + function pointers) and its argument
+struct NpBasicHandlers {
+    bool registered = false;
+    Address friend_list = 0; // (int event, const SceNpId *npid, void *userdata)
+    Address online_status = 0; // (const SceNpId *npid, int status, void *userdata)
+    Address game_presence = 0; // (const SceNpId *npid, const SceNpBasicGamePresence *presence, void *userdata)
+    Address in_game_data = 0; // (const SceNpId *from, const SceNpBasicInGameDataMessage *message, void *userdata)
+    Address userdata = 0;
+    // Guest memory for the arguments, allocated on first use
+    Address npid_buffer = 0;
+    Address presence_buffer = 0;
+    Address message_buffer = 0;
+};
+
 // Connection to an RPCN server, used when "PSN Signed In" and "Use this account in games" are both on
 struct NpRpcnState {
     bool active = false;
@@ -126,6 +146,8 @@ struct NpRpcnState {
     std::shared_ptr<rpcn::Client> client;
     // P2P connection setup, available while signed in to RPCN
     std::shared_ptr<np::signaling::Manager> signaling;
+    // Friends and their presence, available while signed in to RPCN
+    std::shared_ptr<np::basic::Friends> friends;
     std::thread login_thread;
     std::atomic<SceNpServiceState> service_state = SCE_NP_SERVICE_STATE_SIGNED_OUT;
     // Last state reported to the game's service state callbacks
@@ -137,6 +159,21 @@ struct NpRpcnState {
     ~NpRpcnState();
 };
 
+// An event the system hands to the game through sceAppMgrReceiveSystemEvent / sceAppUtilReceiveAppEvent,
+// e.g. the player picked "Join" on a friend in the emulator's menu
+struct NpAppEvent {
+    uint32_t type = 0; // SceAppUtilAppEventType as games read it: 1 invite, 2 app data, 3 joinable presence
+    std::string npid; // the other player
+    std::array<uint8_t, 12> com_id{};
+};
+
+struct NpSystemEvents {
+    std::mutex mutex;
+    // ON_NP_MESSAGE_ARRIVED system events not yet received by the game; each one makes it ask for an app event
+    uint32_t pending_np_messages = 0;
+    std::deque<NpAppEvent> app_events;
+};
+
 struct NpState {
     bool inited = false;
     np_callbacks cbs;
@@ -146,5 +183,7 @@ struct NpState {
     NpTusState tus_state;
     NpAuthState auth_state;
     NpRpcnState rpcn;
+    NpBasicHandlers basic_handlers;
+    NpSystemEvents system_events;
     np::CommunicationID comm_id;
 };

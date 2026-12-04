@@ -19,6 +19,7 @@
 
 #include <rpcn/types.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -100,10 +101,35 @@ std::optional<SignalingAddr> parse_signaling_addr(const uint8_t *data, size_t si
 // Parses the SignalingHelper notification: rawdata of MatchingSignalingInfo { string npid = 1; SignalingAddr addr = 2; }
 bool parse_signaling_helper(const Bytes &notification, std::string &npid, SignalingAddr &addr);
 
+// What a player shows to friends: the game (communication id and title) and its own status and data
+struct Presence {
+    std::array<uint8_t, 12> com_id{}; // e.g. "NPWR02031_00", all zero when not in a game
+    std::string title;
+    std::string status;
+    std::string comment;
+    Bytes data;
+};
+
 struct FriendInfo {
     std::string npid;
     bool online = false;
+    Presence presence;
 };
+
+// Friend notifications. FriendNew and FriendStatus carry the online flag, FriendLost and FriendQuery only the NPID.
+bool parse_friend_new(const Bytes &notification, std::string &npid, bool &online);
+bool parse_friend_status(const Bytes &notification, std::string &npid, bool &online);
+bool parse_friend_npid(const Bytes &notification, std::string &npid);
+bool parse_friend_presence(const Bytes &notification, std::string &npid, Presence &presence);
+
+// A message between players (RPCN SendMessage / MessageReceived, protobuf MessageDetails)
+struct Message {
+    std::string com_id; // "NPWR02031_00"
+    std::string subject;
+    std::string body;
+    Bytes data;
+};
+bool parse_message_received(const Bytes &notification, std::string &from, Message &message);
 
 struct LoginInfo {
     std::string online_name;
@@ -133,6 +159,10 @@ public:
 
     // Asks RPCN where another signed in player can be reached for P2P
     std::optional<SignalingAddr> request_signaling_infos(std::string_view npid);
+    // Shows a presence to the friends of the signed in player. Waits for the reply.
+    bool set_presence(const Presence &presence);
+    // Sends a message to friends. Waits for the reply.
+    bool send_message(const Message &message, const std::vector<std::string> &npids);
     // IPv4 address of the server (network byte order), for the UDP signaling helper on port 3657
     uint32_t server_ipv4() const { return server_ip; }
 

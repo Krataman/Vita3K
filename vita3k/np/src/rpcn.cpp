@@ -18,6 +18,7 @@
 #include <np/functions.h>
 #include <np/state.h>
 
+#include <np/basic.h>
 #include <np/signaling.h>
 #include <rpcn/client.h>
 #include <util/log.h>
@@ -35,8 +36,11 @@ void rpcn_start(NpRpcnState &state, const std::string &host, const std::string &
     state.service_state = SCE_NP_SERVICE_STATE_SIGNED_IN;
     state.client = std::make_shared<rpcn::Client>();
     state.signaling = std::make_shared<np::signaling::Manager>(state.client, npid);
-    // RPCN tells us when another player looks for our address, so the signaling can reach out too
-    state.client->set_notification_handler([signaling = std::weak_ptr(state.signaling)](rpcn::NotificationType type, const rpcn::Bytes &data) {
+    state.friends = std::make_shared<np::basic::Friends>();
+    // RPCN tells us when another player looks for our address, so the signaling can reach out too, and about friends
+    state.client->set_notification_handler([signaling = std::weak_ptr(state.signaling), friends = std::weak_ptr(state.friends)](rpcn::NotificationType type, const rpcn::Bytes &data) {
+        if (const auto f = friends.lock(); f && f->on_notification(type, data))
+            return;
         if (type != rpcn::NotificationType::SignalingHelper)
             return;
         std::string peer;
@@ -46,14 +50,16 @@ void rpcn_start(NpRpcnState &state, const std::string &host, const std::string &
     });
 
     // Connecting can take seconds; the game keeps running and sees ONLINE once the login is done
-    state.login_thread = std::thread([&state, client = state.client, signaling = state.signaling, host, npid, password, token] {
+    state.login_thread = std::thread([&state, client = state.client, signaling = state.signaling, friends = state.friends, host, npid, password, token] {
         LOG_INFO("RPCN: signing in to {} as {}", host, npid);
         rpcn::State result = client->connect(host);
         if (result == rpcn::State::Ok) {
             rpcn::LoginInfo info;
             result = client->login(npid, password, token, &info);
-            if (result == rpcn::State::Ok)
+            if (result == rpcn::State::Ok) {
                 signaling->set_user_id(info.user_id);
+                friends->set_friends(info.friends);
+            }
         }
         if (result == rpcn::State::Ok) {
             state.service_state = SCE_NP_SERVICE_STATE_ONLINE;
@@ -70,6 +76,7 @@ void rpcn_stop(NpRpcnState &state) {
         state.login_thread.join();
     // Before the client goes, so peers are told the connections end
     state.signaling.reset();
+    state.friends.reset();
     if (state.client) {
         state.client->disconnect();
         state.client.reset();
@@ -128,4 +135,17 @@ std::shared_ptr<NpAuthTicketResult> rpcn_request_ticket(NpRpcnState &state, cons
         result->done = true;
     }).detach();
     return result;
+}
+
+void rpcn_set_presence(NpRpcnState &state, const rpcn::Presence &presence) {
+    if (!state.active || !state.client || state.service_state != SCE_NP_SERVICE_STATE_ONLINE)
+        return;
+    // The thread owns the client, so it can outlive the sign in
+    std::thread([client = state.client, presence] { client->set_presence(presence); }).detach();
+}
+
+void rpcn_send_message(NpRpcnState &state, const rpcn::Message &message, const std::vector<std::string> &npids) {
+    if (!state.active || !state.client || state.service_state != SCE_NP_SERVICE_STATE_ONLINE)
+        return;
+    std::thread([client = state.client, message, npids] { client->send_message(message, npids); }).detach();
 }

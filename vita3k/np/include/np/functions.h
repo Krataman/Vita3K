@@ -59,6 +59,15 @@ struct NpAuthTicketResult;
  */
 std::shared_ptr<NpAuthTicketResult> rpcn_request_ticket(NpRpcnState &state, const std::string &service_id, std::vector<uint8_t> cookie);
 
+namespace rpcn {
+struct Presence;
+struct Message;
+} // namespace rpcn
+// Shows the game's presence to the player's friends in the background, when signed in to RPCN
+void rpcn_set_presence(NpRpcnState &state, const rpcn::Presence &presence);
+// Sends a message to other players in the background, when signed in to RPCN
+void rpcn_send_message(NpRpcnState &state, const rpcn::Message &message, const std::vector<std::string> &npids);
+
 /**
  * \brief Reads one field of a NP ticket (version 2.1/3.0 layout) into a SceNpTicketParam buffer of 256 bytes.
  * Numbers are written in the guest's little endian order.

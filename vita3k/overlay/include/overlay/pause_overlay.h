@@ -23,13 +23,21 @@
 #include <overlay/overlay.h>
 #include <overlay/user_interface.h>
 
+#include <mutex>
 #include <vector>
 
 namespace overlay {
 
 enum pause_overlay_button_value : int {
     PAUSE_BUTTON_RESUME,
+    PAUSE_BUTTON_FRIENDS,
     PAUSE_BUTTON_EXIT,
+};
+
+struct pause_overlay_friend_row {
+    rounded_rect bg;
+    label name;
+    label detail;
 };
 
 struct pause_overlay_button {
@@ -56,13 +64,31 @@ private:
     std::atomic<int> m_sys_button = 0;
     float m_focus_pulse_time = 0.f;
 
+    // Friends view: friends from RPCN, "Join" asks the game to join the selected one
+    std::mutex m_friends_mutex;
+    bool m_friends_view = false;
+    std::vector<app::SocialFriend> m_friends;
+    int m_friend_selected = 0;
+    int m_friend_scroll = 0;
+    float m_friends_refresh_time = 0.f;
+    std::vector<pause_overlay_friend_row> m_friend_rows;
+    label m_friends_title;
+    label m_friends_hint;
+
     void layout();
+    void refresh_friends();
+    void layout_friends();
+    compiled_resource get_compiled_friends();
+    void on_friends_button(pad_button button_press);
     bool is_confirm_button(pad_button button) const;
     bool is_cancel_button(pad_button button) const;
     void draw_focus_ring(compiled_resource &res) const;
 
     static constexpr uint16_t k_card_w = 360;
-    static constexpr uint16_t k_card_h = 182;
+    static constexpr uint16_t k_card_h = 240;
+    static constexpr uint16_t k_friends_card_w = 600;
+    static constexpr uint16_t k_friend_row_h = 62;
+    static constexpr int k_friends_visible = 6;
     static constexpr uint16_t k_card_radius = 8;
     static constexpr uint16_t k_title_font_size = 20;
     static constexpr uint16_t k_button_w = 280;
