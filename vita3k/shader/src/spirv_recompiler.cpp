@@ -1472,6 +1472,9 @@ static SpirvShaderParameters create_parameters(spv::Builder &b, const SceGxmProg
 #else
         spv_params.use_surface_lod = true;
 #endif
+        // EXPERIMENT: no surface footprint filter (derivatives) inside the shader interlock critical section
+        if (translation_state.is_vulkan && program.is_frag_color_used() && features.should_use_shader_interlock())
+            spv_params.use_surface_lod = false;
     }
 
     return spv_params;
