@@ -119,6 +119,22 @@ namespace np::signaling {
 class Manager;
 } // namespace np::signaling
 
+namespace np::basic {
+class Friends;
+} // namespace np::basic
+
+// What sceNpBasicRegisterHandler gave: the handler table (sdkVersion + function pointers) and its argument
+struct NpBasicHandlers {
+    bool registered = false;
+    Address friend_list = 0; // (int event, const SceNpId *npid, void *userdata)
+    Address online_status = 0; // (const SceNpId *npid, int status, void *userdata)
+    Address game_presence = 0; // (const SceNpId *npid, const SceNpBasicGamePresence *presence, void *userdata)
+    Address userdata = 0;
+    // Guest memory for the arguments, allocated on first use
+    Address npid_buffer = 0;
+    Address presence_buffer = 0;
+};
+
 // Connection to an RPCN server, used when "PSN Signed In" and "Use this account in games" are both on
 struct NpRpcnState {
     bool active = false;
@@ -126,6 +142,8 @@ struct NpRpcnState {
     std::shared_ptr<rpcn::Client> client;
     // P2P connection setup, available while signed in to RPCN
     std::shared_ptr<np::signaling::Manager> signaling;
+    // Friends and their presence, available while signed in to RPCN
+    std::shared_ptr<np::basic::Friends> friends;
     std::thread login_thread;
     std::atomic<SceNpServiceState> service_state = SCE_NP_SERVICE_STATE_SIGNED_OUT;
     // Last state reported to the game's service state callbacks
@@ -146,5 +164,6 @@ struct NpState {
     NpTusState tus_state;
     NpAuthState auth_state;
     NpRpcnState rpcn;
+    NpBasicHandlers basic_handlers;
     np::CommunicationID comm_id;
 };
