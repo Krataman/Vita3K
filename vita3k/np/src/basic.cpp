@@ -142,6 +142,14 @@ int32_t Friends::online_status(const std::string &npid) {
     return it == friends.end() ? ONLINE_STATUS_UNKNOWN : status_of(it->second);
 }
 
+std::vector<FriendSnapshot> Friends::list() {
+    const std::lock_guard lock(mutex);
+    std::vector<FriendSnapshot> out;
+    for (const auto &[npid, f] : friends)
+        out.push_back(FriendSnapshot{ npid, f.online, f.presence });
+    return out;
+}
+
 ComId Friends::current_com_id() {
     const std::lock_guard lock(mutex);
     return com_id;

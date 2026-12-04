@@ -62,6 +62,18 @@ pause_overlay::pause_overlay(app::AppSessionController &session_controller)
     resume_button.value = PAUSE_BUTTON_RESUME;
     m_buttons.push_back(std::move(resume_button));
 
+    pause_overlay_button friends_button;
+    friends_button.bg.back_color = k_color_btn_normal;
+    friends_button.bg.border_radius = k_button_radius;
+    friends_button.bg.border_color = { 0.f, 0.f, 0.f, 0.f };
+    friends_button.text.set_text("Friends");
+    friends_button.text.set_font(k_pause_overlay_font, k_font_size, true);
+    friends_button.text.align_text(overlay_element::center);
+    friends_button.text.fore_color = k_color_text;
+    friends_button.text.back_color = { 0.f, 0.f, 0.f, 0.f };
+    friends_button.value = PAUSE_BUTTON_FRIENDS;
+    m_buttons.push_back(std::move(friends_button));
+
     pause_overlay_button exit_button;
     exit_button.bg.back_color = k_color_btn_normal;
     exit_button.bg.border_radius = k_button_radius;
@@ -121,7 +133,131 @@ bool pause_overlay::poll_dialog(DialogState &dialog, int date_format, int sys_bu
         m_focus_pulse_time -= 6.283f;
 
     layout();
+    {
+        const std::lock_guard lock(m_friends_mutex);
+        if (m_friends_view) {
+            m_friends_refresh_time += 0.032f;
+            if (m_friends_refresh_time > 1.f) {
+                m_friends_refresh_time = 0.f;
+                refresh_friends();
+            }
+            layout_friends();
+        }
+    }
     return true;
+}
+
+void pause_overlay::refresh_friends() {
+    m_friends = m_session_controller.get_friends();
+    m_friend_selected = std::clamp(m_friend_selected, 0, std::max(0, static_cast<int>(m_friends.size()) - 1));
+}
+
+void pause_overlay::layout_friends() {
+    const int visible = std::min(k_friends_visible, static_cast<int>(m_friends.size()));
+    if (m_friend_selected < m_friend_scroll)
+        m_friend_scroll = m_friend_selected;
+    if (m_friend_selected >= m_friend_scroll + k_friends_visible)
+        m_friend_scroll = m_friend_selected - k_friends_visible + 1;
+
+    const uint16_t card_h = static_cast<uint16_t>(100 + std::max(1, visible) * k_friend_row_h);
+    const int16_t card_x = static_cast<int16_t>((virtual_width - k_friends_card_w) / 2);
+    const int16_t card_y = static_cast<int16_t>((virtual_height - card_h) / 2);
+    m_card.set_pos(card_x, card_y);
+    m_card.set_size(k_friends_card_w, card_h);
+
+    m_friends_title.set_text("Friends");
+    m_friends_title.set_font(k_pause_overlay_font, k_title_font_size, true);
+    m_friends_title.align_text(overlay_element::center);
+    m_friends_title.fore_color = k_color_text;
+    m_friends_title.back_color = { 0.f, 0.f, 0.f, 0.f };
+    m_friends_title.set_pos(card_x, static_cast<int16_t>(card_y + 14));
+    m_friends_title.set_size(k_friends_card_w, k_title_font_size + 4);
+
+    const bool circle_confirms = m_sys_button == SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
+    m_friends_hint.set_text(m_friends.empty()
+            ? std::string("No friends. Sign in to RPCN in Settings > Network.")
+            : std::string(circle_confirms ? "O Join    X Back" : "X Join    O Back"));
+    m_friends_hint.set_font(k_pause_overlay_font, 14, true);
+    m_friends_hint.align_text(overlay_element::center);
+    m_friends_hint.fore_color = { 1.f, 1.f, 1.f, 0.7f };
+    m_friends_hint.back_color = { 0.f, 0.f, 0.f, 0.f };
+    m_friends_hint.set_pos(card_x, static_cast<int16_t>(card_y + card_h - 34));
+    m_friends_hint.set_size(k_friends_card_w, 18);
+
+    m_friend_rows.resize(visible);
+    for (int i = 0; i < visible; i++) {
+        const auto &f = m_friends[m_friend_scroll + i];
+        auto &row = m_friend_rows[i];
+        const int16_t x = static_cast<int16_t>(card_x + 20);
+        const int16_t y = static_cast<int16_t>(card_y + 52 + i * k_friend_row_h);
+        const uint16_t w = static_cast<uint16_t>(k_friends_card_w - 40);
+        row.bg.set_pos(x, y);
+        row.bg.set_size(w, k_friend_row_h - 6);
+        row.bg.border_radius = k_button_radius;
+        row.bg.border_color = { 0.f, 0.f, 0.f, 0.f };
+        row.bg.back_color = (m_friend_scroll + i == m_friend_selected) ? k_color_btn_selected : k_color_btn_normal;
+
+        row.name.set_text(f.npid);
+        row.name.set_font(k_pause_overlay_font, k_font_size, true);
+        row.name.align_text(overlay_element::left);
+        row.name.fore_color = f.online ? k_color_text : color4f{ 1.f, 1.f, 1.f, 0.5f };
+        row.name.back_color = { 0.f, 0.f, 0.f, 0.f };
+        row.name.set_pos(static_cast<int16_t>(x + 14), static_cast<int16_t>(y + 4));
+        row.name.set_size(static_cast<uint16_t>(w - 28), k_font_size + 2);
+
+        std::string detail = !f.online ? "Offline" : !f.in_game ? "Online"
+                                                                : f.title;
+        if (f.in_game && !f.status.empty())
+            detail += " - " + f.status;
+        row.detail.set_text(detail);
+        row.detail.set_font(k_pause_overlay_font, 13, true);
+        row.detail.align_text(overlay_element::left);
+        row.detail.fore_color = f.in_game ? k_color_focus_ring : color4f{ 1.f, 1.f, 1.f, 0.6f };
+        row.detail.back_color = { 0.f, 0.f, 0.f, 0.f };
+        row.detail.set_pos(static_cast<int16_t>(x + 14), static_cast<int16_t>(y + 24));
+        row.detail.set_size(static_cast<uint16_t>(w - 28), 16);
+    }
+}
+
+compiled_resource pause_overlay::get_compiled_friends() {
+    compiled_resource result;
+    result.add(m_bg_dimmer.get_compiled());
+    result.add(m_card.get_compiled());
+    result.add(m_friends_title.get_compiled());
+    for (auto &row : m_friend_rows) {
+        result.add(row.bg.get_compiled());
+        result.add(row.name.get_compiled());
+        result.add(row.detail.get_compiled());
+    }
+    result.add(m_friends_hint.get_compiled());
+    return result;
+}
+
+void pause_overlay::on_friends_button(pad_button button_press) {
+    switch (button_press) {
+    case pad_button::dpad_up:
+    case pad_button::ls_up:
+        m_friend_selected = std::max(0, m_friend_selected - 1);
+        return;
+    case pad_button::dpad_down:
+    case pad_button::ls_down:
+        m_friend_selected = std::min(static_cast<int>(m_friends.size()) - 1, m_friend_selected + 1);
+        m_friend_selected = std::max(0, m_friend_selected);
+        return;
+    default:
+        break;
+    }
+    if (is_cancel_button(button_press)) {
+        m_friends_view = false;
+        return;
+    }
+    if (is_confirm_button(button_press) && m_friend_selected < static_cast<int>(m_friends.size())) {
+        const auto &f = m_friends[m_friend_selected];
+        if (f.in_game && m_session_controller.join_friend(f.npid)) {
+            m_friends_view = false;
+            m_session_controller.set_pause_reason(app::AppSessionPauseReason::All, false);
+        }
+    }
 }
 
 void pause_overlay::on_button_pressed(pad_button button_press, bool is_auto_repeat) {
@@ -129,6 +265,14 @@ void pause_overlay::on_button_pressed(pad_button button_press, bool is_auto_repe
 
     if (m_buttons.empty())
         return;
+
+    {
+        const std::lock_guard lock(m_friends_mutex);
+        if (m_friends_view) {
+            on_friends_button(button_press);
+            return;
+        }
+    }
 
     switch (button_press) {
     case pad_button::dpad_up:
@@ -148,6 +292,16 @@ void pause_overlay::on_button_pressed(pad_button button_press, bool is_auto_repe
             case PAUSE_BUTTON_RESUME:
                 m_session_controller.set_pause_reason(app::AppSessionPauseReason::All, false);
                 break;
+            case PAUSE_BUTTON_FRIENDS: {
+                const std::lock_guard lock(m_friends_mutex);
+                m_friends_view = true;
+                m_friend_selected = 0;
+                m_friend_scroll = 0;
+                m_friends_refresh_time = 0.f;
+                refresh_friends();
+                layout_friends();
+                break;
+            }
             case PAUSE_BUTTON_EXIT:
                 m_session_controller.set_pause_reason(app::AppSessionPauseReason::All, false);
                 m_session_controller.request_stop();
@@ -189,6 +343,12 @@ compiled_resource pause_overlay::get_compiled() {
 
     if (!visible)
         return result;
+
+    {
+        const std::lock_guard lock(m_friends_mutex);
+        if (m_friends_view)
+            return get_compiled_friends();
+    }
 
     result.add(m_bg_dimmer.get_compiled());
     result.add(m_card.get_compiled());

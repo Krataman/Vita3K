@@ -19,6 +19,7 @@
 
 #include <io/state.h>
 #include <kernel/state.h>
+#include <np/state.h>
 #include <packages/sfo.h>
 #include <renderer/state.h>
 #include <util/tracy.h>
@@ -548,6 +549,16 @@ EXPORT(int, _sceAppMgrReceiveShellEvent) {
 
 EXPORT(int, _sceAppMgrReceiveSystemEvent, SceAppMgrSystemEvent *systemEvent) {
     TRACY_FUNC(_sceAppMgrReceiveSystemEvent, systemEvent);
+    {
+        // A message for the game from the emulator's NP menu (e.g. joining a friend)
+        auto &events = emuenv.np.system_events;
+        const std::lock_guard lock(events.mutex);
+        if (events.pending_np_messages > 0) {
+            events.pending_np_messages--;
+            systemEvent->systemEvent = SCE_APPMGR_SYSTEMEVENT_ON_NP_MESSAGE_ARRIVED;
+            return 0;
+        }
+    }
     systemEvent->systemEvent = SCE_APPMGR_SYSTEMEVENT_ON_RESUME;
     return UNIMPLEMENTED();
 }

@@ -27,6 +27,9 @@
 #include <packages/license.h>
 #include <packages/sfo.h>
 
+#include <np/common.h>
+#include <np/state.h>
+#include <util/log.h>
 #include <util/safe_time.h>
 #include <util/tracy.h>
 
@@ -64,6 +67,26 @@ std::string to_debug_str<SceSystemParamId>(const MemState &mem, SceSystemParamId
         return "SCE_SYSTEM_PARAM_ID_MAX_VALUE";
     }
     return std::to_string(type);
+}
+
+struct SceAppUtilAppEventParam {
+    SceUInt32 type;
+    SceUInt8 dat[1024];
+};
+static_assert(sizeof(SceAppUtilAppEventParam) == 0x404);
+
+// App events the emulator's NP menu creates. The data is a query string with the other player's JID, which
+// is what LittleBigPlanet PS Vita reads ("&jid=<online id>%40<domain>"); the parsed result holds a
+// communication id and then the SceNpId at 0xC.
+constexpr const char *APP_EVENT_JID_DOMAIN = "%40a1.vita3k";
+
+static std::string app_event_jid_npid(const SceAppUtilAppEventParam *ev) {
+    const std::string dat(reinterpret_cast<const char *>(ev->dat), strnlen(reinterpret_cast<const char *>(ev->dat), sizeof(ev->dat)));
+    const auto start = dat.find("&jid=");
+    if (start == std::string::npos)
+        return {};
+    const auto end = dat.find("%40", start + 5);
+    return dat.substr(start + 5, end == std::string::npos ? std::string::npos : end - start - 5);
 }
 
 EXPORT(int, sceAppUtilAddCookieWebBrowser) {
@@ -111,9 +134,16 @@ EXPORT(int, sceAppUtilAppEventParseNpAppDataMessage) {
     return UNIMPLEMENTED();
 }
 
-EXPORT(int, sceAppUtilAppEventParseNpBasicJoinablePresence) {
-    TRACY_FUNC(sceAppUtilAppEventParseNpBasicJoinablePresence);
-    return UNIMPLEMENTED();
+EXPORT(int, sceAppUtilAppEventParseNpBasicJoinablePresence, const SceAppUtilAppEventParam *ev, SceUInt8 *out) {
+    TRACY_FUNC(sceAppUtilAppEventParseNpBasicJoinablePresence, ev, out);
+    if (!ev || !out || ev->type != 3)
+        return UNIMPLEMENTED();
+    // Layout beyond the SceNpId at 0xC is not known
+    const std::string npid = app_event_jid_npid(ev);
+    auto *id = reinterpret_cast<np::SceNpId *>(out + 0xC);
+    std::memset(id, 0, sizeof(*id));
+    std::memcpy(id->handle.data, npid.data(), std::min(npid.size(), sizeof(id->handle.data)));
+    return 0;
 }
 
 EXPORT(int, sceAppUtilAppEventParseNpInviteMessage) {
@@ -231,9 +261,23 @@ EXPORT(int, sceAppUtilPspSaveDataLoad) {
     return UNIMPLEMENTED();
 }
 
-EXPORT(int, sceAppUtilReceiveAppEvent) {
-    TRACY_FUNC(sceAppUtilReceiveAppEvent);
-    return UNIMPLEMENTED();
+EXPORT(int, sceAppUtilReceiveAppEvent, SceAppUtilAppEventParam *ev) {
+    TRACY_FUNC(sceAppUtilReceiveAppEvent, ev);
+    NpAppEvent event;
+    {
+        auto &events = emuenv.np.system_events;
+        const std::lock_guard lock(events.mutex);
+        if (events.app_events.empty() || !ev)
+            return UNIMPLEMENTED();
+        event = events.app_events.front();
+        events.app_events.pop_front();
+    }
+    std::memset(ev, 0, sizeof(*ev));
+    ev->type = event.type;
+    const std::string dat = fmt::format("?type={}&jid={}{}", event.type, event.npid, APP_EVENT_JID_DOMAIN);
+    std::memcpy(ev->dat, dat.data(), std::min(dat.size(), sizeof(ev->dat) - 1));
+    LOG_INFO("App event {} for {} handed to the game", event.type, event.npid);
+    return 0;
 }
 
 EXPORT(int, sceAppUtilResetCookieWebBrowser) {

@@ -24,6 +24,8 @@
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace app {
 
@@ -49,6 +51,15 @@ enum class AppSessionStopReason {
     LaunchFailure
 };
 
+// A friend as the emulator's menu shows it
+struct SocialFriend {
+    std::string npid;
+    bool online = false;
+    bool in_game = false;
+    std::string title; // game the friend is in
+    std::string status; // the game's status text, e.g. "Pod 1/4"
+};
+
 class AppSessionController {
 public:
     explicit AppSessionController(EmuEnvState &emuenv);
@@ -68,6 +79,11 @@ public:
     void request_stop();
     void stop(AppSessionStopReason reason = AppSessionStopReason::UserRequest);
     const std::string get_active_app_title();
+
+    // Friends from RPCN; empty when not signed in
+    std::vector<SocialFriend> get_friends();
+    // Asks the running game to join a friend, like "Join" in the console's Friends app
+    bool join_friend(const std::string &npid);
 
     // Invoked whenever set_pause_reason() actually changes the active pause state.
     // Lets frontends (e.g. the Qt UI) react without every build needing to know about them.

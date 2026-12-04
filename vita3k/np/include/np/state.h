@@ -22,7 +22,9 @@
 
 #include <mem/util.h> // Address.
 
+#include <array>
 #include <atomic>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -157,6 +159,21 @@ struct NpRpcnState {
     ~NpRpcnState();
 };
 
+// An event the system hands to the game through sceAppMgrReceiveSystemEvent / sceAppUtilReceiveAppEvent,
+// e.g. the player picked "Join" on a friend in the emulator's menu
+struct NpAppEvent {
+    uint32_t type = 0; // SceAppUtilAppEventType as games read it: 1 invite, 2 app data, 3 joinable presence
+    std::string npid; // the other player
+    std::array<uint8_t, 12> com_id{};
+};
+
+struct NpSystemEvents {
+    std::mutex mutex;
+    // ON_NP_MESSAGE_ARRIVED system events not yet received by the game; each one makes it ask for an app event
+    uint32_t pending_np_messages = 0;
+    std::deque<NpAppEvent> app_events;
+};
+
 struct NpState {
     bool inited = false;
     np_callbacks cbs;
@@ -167,5 +184,6 @@ struct NpState {
     NpAuthState auth_state;
     NpRpcnState rpcn;
     NpBasicHandlers basic_handlers;
+    NpSystemEvents system_events;
     np::CommunicationID comm_id;
 };
