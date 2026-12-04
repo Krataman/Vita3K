@@ -804,7 +804,7 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
         }
         if (support_shader_interlock) {
             auto props = physical_device.getFeatures2KHR<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceFragmentShaderInterlockFeaturesEXT>();
-            support_shader_interlock = static_cast<bool>(props.get<vk::PhysicalDeviceFragmentShaderInterlockFeaturesEXT>().fragmentShaderSampleInterlock);
+            support_shader_interlock = static_cast<bool>(props.get<vk::PhysicalDeviceFragmentShaderInterlockFeaturesEXT>().fragmentShaderPixelInterlock); // EXPERIMENT 3
             features.support_shader_interlock = support_shader_interlock;
         }
 
@@ -825,7 +825,7 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
                     // FSR uses float16
                     .shaderFloat16 = VK_TRUE },
                 vk::PhysicalDeviceFragmentShaderInterlockFeaturesEXT{
-                    .fragmentShaderSampleInterlock = VK_TRUE },
+                    .fragmentShaderPixelInterlock = VK_TRUE }, // EXPERIMENT 3
                 vk::PhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT{
                     .rasterizationOrderColorAttachmentAccess = VK_TRUE }
             };

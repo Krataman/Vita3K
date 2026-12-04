@@ -2069,10 +2069,10 @@ static SpirvCode convert_gxp_to_spirv_impl(const SceGxmProgram &program, const s
             b.addExecutionMode(spv_func_main, spv::ExecutionModeOriginLowerLeft);
 
         if (program.is_frag_color_used() && features.should_use_shader_interlock()) {
-            b.addExecutionMode(spv_func_main, spv::ExecutionModeSampleInterlockOrderedEXT);
+            b.addExecutionMode(spv_func_main, spv::ExecutionModePixelInterlockOrderedEXT); // EXPERIMENT 3
             b.addExecutionMode(spv_func_main, spv::ExecutionModeEarlyFragmentTests);
             b.addExtension("SPV_EXT_fragment_shader_interlock");
-            b.addCapability(spv::CapabilityFragmentShaderSampleInterlockEXT);
+            b.addCapability(spv::CapabilityFragmentShaderPixelInterlockEXT); // EXPERIMENT 3
 
             if (!translation_state.is_vulkan)
                 b.createNoResultOp(spv::OpBeginInvocationInterlockEXT);
