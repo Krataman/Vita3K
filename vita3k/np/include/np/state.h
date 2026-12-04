@@ -115,11 +115,17 @@ namespace rpcn {
 class Client;
 } // namespace rpcn
 
+namespace np::signaling {
+class Manager;
+} // namespace np::signaling
+
 // Connection to an RPCN server, used when "PSN Signed In" and "Use this account in games" are both on
 struct NpRpcnState {
     bool active = false;
     std::string npid;
     std::shared_ptr<rpcn::Client> client;
+    // P2P connection setup, available while signed in to RPCN
+    std::shared_ptr<np::signaling::Manager> signaling;
     std::thread login_thread;
     std::atomic<SceNpServiceState> service_state = SCE_NP_SERVICE_STATE_SIGNED_OUT;
     // Last state reported to the game's service state callbacks

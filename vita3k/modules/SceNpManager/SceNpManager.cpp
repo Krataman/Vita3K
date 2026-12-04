@@ -25,6 +25,7 @@
 #include <util/log.h>
 
 #include <np/functions.h>
+#include <np/signaling.h>
 
 #include <util/tracy.h>
 TRACY_MODULE_NAME(SceNpManager);
@@ -110,6 +111,12 @@ EXPORT(int, sceNpCheckCallback) {
             request.pending = false;
         }
     }
+    // Signaling events go to the handlers games gave to sceNpSignalingCreateCtx
+    if (const auto signaling = emuenv.np.rpcn.signaling) {
+        for (const auto &e : signaling->take_events())
+            thread->call_guest(e.handler, { static_cast<uint32_t>(e.ctx_id), e.conn_id, static_cast<uint32_t>(e.event), static_cast<uint32_t>(e.error), e.arg });
+    }
+
     for (const auto &[id, result] : auth_ready) {
         NpAuthRequest request;
         {

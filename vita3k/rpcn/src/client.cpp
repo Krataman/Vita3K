@@ -296,6 +296,7 @@ State Client::connect(std::string_view host) {
     sockaddr_in addr{};
     std::memcpy(&addr, res->ai_addr, sizeof(addr));
     freeaddrinfo(res);
+    server_ip = addr.sin_addr.s_addr;
 
     impl->sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (impl->sock == INVALID_SOCK || !set_nonblocking(impl->sock)) {
@@ -644,6 +645,106 @@ ErrorType Client::create_account(std::string_view npid, std::string_view passwor
     else
         LOG_ERROR("RPCN: account creation failed: {}", to_string(error));
     return error;
+}
+
+namespace {
+
+// Minimal protobuf reading: varints and length-delimited fields are all RPCN's signaling messages use
+bool read_varint(const uint8_t *&p, const uint8_t *end, uint64_t &value) {
+    value = 0;
+    for (int shift = 0; shift < 64 && p < end; shift += 7) {
+        const uint8_t b = *p++;
+        value |= static_cast<uint64_t>(b & 0x7F) << shift;
+        if (!(b & 0x80))
+            return true;
+    }
+    return false;
+}
+
+// Calls on_field(field number, wire type, data, size or varint value) for every field
+template <typename F>
+bool for_each_field(const uint8_t *p, size_t size, F on_field) {
+    const uint8_t *end = p + size;
+    while (p < end) {
+        uint64_t key;
+        if (!read_varint(p, end, key))
+            return false;
+        const uint32_t field = static_cast<uint32_t>(key >> 3);
+        const uint32_t wire = static_cast<uint32_t>(key & 7);
+        if (wire == 0) {
+            uint64_t value;
+            if (!read_varint(p, end, value))
+                return false;
+            on_field(field, wire, nullptr, value);
+        } else if (wire == 2) {
+            uint64_t len;
+            if (!read_varint(p, end, len) || len > static_cast<uint64_t>(end - p))
+                return false;
+            on_field(field, wire, p, len);
+            p += len;
+        } else {
+            return false; // not used by these messages
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+std::optional<SignalingAddr> parse_signaling_addr(const uint8_t *data, size_t size) {
+    SignalingAddr addr;
+    bool has_ip = false;
+    const bool ok = for_each_field(data, size, [&](uint32_t field, uint32_t wire, const uint8_t *value, uint64_t len) {
+        if (field == 1 && wire == 2 && len == 4) {
+            std::memcpy(&addr.ip, value, 4);
+            has_ip = true;
+        } else if (field == 2 && wire == 2) {
+            for_each_field(value, len, [&](uint32_t inner, uint32_t inner_wire, const uint8_t *, uint64_t v) {
+                if (inner == 1 && inner_wire == 0)
+                    addr.port = static_cast<uint16_t>(v);
+            });
+        }
+    });
+    if (!ok || !has_ip)
+        return std::nullopt;
+    return addr;
+}
+
+bool parse_signaling_helper(const Bytes &notification, std::string &npid, SignalingAddr &addr) {
+    Reader r(notification);
+    const Bytes info = r.get_rawdata();
+    if (r.is_error())
+        return false;
+    bool has_addr = false;
+    const bool ok = for_each_field(info.data(), info.size(), [&](uint32_t field, uint32_t wire, const uint8_t *value, uint64_t len) {
+        if (field == 1 && wire == 2) {
+            npid.assign(reinterpret_cast<const char *>(value), len);
+        } else if (field == 2 && wire == 2) {
+            if (const auto parsed = parse_signaling_addr(value, len)) {
+                addr = *parsed;
+                has_addr = true;
+            }
+        }
+    });
+    return ok && has_addr && !npid.empty();
+}
+
+std::optional<SignalingAddr> Client::request_signaling_infos(std::string_view npid) {
+    Writer w;
+    w.put_string(npid);
+    const auto reply = request(CommandType::RequestSignalingInfos, w.data);
+    if (!reply)
+        return std::nullopt;
+    Reader r(*reply);
+    const auto error = static_cast<ErrorType>(r.get<uint8_t>());
+    if (error != ErrorType::NoError) {
+        LOG_WARN("RPCN: no signaling infos for {}: {}", npid, to_string(error));
+        return std::nullopt;
+    }
+    const Bytes data = r.get_rawdata();
+    if (r.is_error())
+        return std::nullopt;
+    return parse_signaling_addr(data.data(), data.size());
 }
 
 } // namespace rpcn

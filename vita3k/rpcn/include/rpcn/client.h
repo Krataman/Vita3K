@@ -88,6 +88,18 @@ public:
     Bytes data;
 };
 
+// Address of a player for P2P, as RPCN reports it (IPv4 only for now)
+struct SignalingAddr {
+    uint32_t ip = 0; // network byte order
+    uint16_t port = 0; // host byte order
+};
+
+// Parses RPCN's protobuf SignalingAddr { bytes ip = 1; uint16 { uint32 value = 1 } port = 2; }
+std::optional<SignalingAddr> parse_signaling_addr(const uint8_t *data, size_t size);
+
+// Parses the SignalingHelper notification: rawdata of MatchingSignalingInfo { string npid = 1; SignalingAddr addr = 2; }
+bool parse_signaling_helper(const Bytes &notification, std::string &npid, SignalingAddr &addr);
+
 struct FriendInfo {
     std::string npid;
     bool online = false;
@@ -119,6 +131,11 @@ public:
     ErrorType create_account(std::string_view npid, std::string_view password, std::string_view online_name, std::string_view avatar_url, std::string_view email);
     void disconnect();
 
+    // Asks RPCN where another signed in player can be reached for P2P
+    std::optional<SignalingAddr> request_signaling_infos(std::string_view npid);
+    // IPv4 address of the server (network byte order), for the UDP signaling helper on port 3657
+    uint32_t server_ipv4() const { return server_ip; }
+
     bool is_connected() const { return connected; }
     bool is_logged_in() const { return logged_in; }
     uint32_t server_protocol_version() const { return server_version; }
@@ -136,6 +153,7 @@ private:
     std::atomic<bool> connected = false;
     std::atomic<bool> logged_in = false;
     std::atomic<uint32_t> server_version = 0;
+    std::atomic<uint32_t> server_ip = 0;
     std::atomic<uint64_t> next_packet_id = 1;
 
     std::mutex replies_mutex;
