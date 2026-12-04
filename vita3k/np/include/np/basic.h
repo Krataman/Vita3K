@@ -65,8 +65,16 @@ struct Event {
     rpcn::Bytes data; // InGameData
 };
 
+struct FriendSnapshot {
+    std::string npid;
+    bool online = false;
+    rpcn::Presence presence;
+};
+
 class Friends {
 public:
+    // Current list for the emulator's own UI
+    std::vector<FriendSnapshot> list();
     // Friends from the RPCN login reply
     void set_friends(const std::vector<rpcn::FriendInfo> &friends);
     // RPCN friend notifications; returns false for other notification types

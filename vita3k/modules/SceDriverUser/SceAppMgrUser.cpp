@@ -26,6 +26,7 @@
 #include <modules/module_parent.h>
 #include <util/find.h>
 
+#include <np/state.h>
 #include <util/tracy.h>
 TRACY_MODULE_NAME(SceAppMgrUser);
 
@@ -547,6 +548,16 @@ EXPORT(int, sceAppMgrReceiveShellEvent) {
 
 EXPORT(int, sceAppMgrReceiveSystemEvent, SceAppMgrSystemEvent *systemEvent) {
     TRACY_FUNC(sceAppMgrReceiveSystemEvent, systemEvent);
+    {
+        // A message for the game from the emulator's NP menu (e.g. joining a friend)
+        auto &events = emuenv.np.system_events;
+        const std::lock_guard lock(events.mutex);
+        if (events.pending_np_messages > 0) {
+            events.pending_np_messages--;
+            systemEvent->systemEvent = SCE_APPMGR_SYSTEMEVENT_ON_NP_MESSAGE_ARRIVED;
+            return 0;
+        }
+    }
     systemEvent->systemEvent = SCE_APPMGR_SYSTEMEVENT_ON_RESUME;
     return UNIMPLEMENTED();
 }
