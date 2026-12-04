@@ -29,6 +29,16 @@ TRACY_MODULE_NAME(SceAppMgr);
 EXPORT(SceInt32, __sceAppMgrGetAppState, SceAppMgrAppState *appState, SceUInt32 sizeofSceAppMgrAppState, SceUInt32 buildVersion) {
     TRACY_FUNC(__sceAppMgrGetAppState, appState, sizeofSceAppMgrAppState, buildVersion);
     memset(appState, 0, sizeofSceAppMgrAppState);
+    {
+        // Events from the emulator's NP menu; games only ask for system events when this says some are waiting
+        auto &events = emuenv.np.system_events;
+        const std::lock_guard lock(events.mutex);
+        if (events.pending_np_messages > 0 || !events.app_events.empty()) {
+            appState->systemEventNum = events.pending_np_messages;
+            appState->appEventNum = static_cast<SceUInt32>(events.app_events.size());
+            return 0;
+        }
+    }
 
     return STUBBED("Set to 0.");
 }

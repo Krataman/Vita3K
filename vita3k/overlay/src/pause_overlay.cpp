@@ -202,19 +202,23 @@ void pause_overlay::layout_friends() {
         row.name.align_text(overlay_element::left);
         row.name.fore_color = f.online ? k_color_text : color4f{ 1.f, 1.f, 1.f, 0.5f };
         row.name.back_color = { 0.f, 0.f, 0.f, 0.f };
-        row.name.set_pos(static_cast<int16_t>(x + 14), static_cast<int16_t>(y + 4));
+        row.name.set_pos(static_cast<int16_t>(x + 14), static_cast<int16_t>(y + 6));
         row.name.set_size(static_cast<uint16_t>(w - 28), k_font_size + 2);
 
         std::string detail = !f.online ? "Offline" : !f.in_game ? "Online"
                                                                 : f.title;
         if (f.in_game && !f.status.empty())
             detail += " - " + f.status;
+        // Long game titles would run past the row
+        constexpr size_t max_detail = 58;
+        if (detail.size() > max_detail)
+            detail = detail.substr(0, max_detail - 3) + "...";
         row.detail.set_text(detail);
         row.detail.set_font(k_pause_overlay_font, 13, true);
         row.detail.align_text(overlay_element::left);
         row.detail.fore_color = f.in_game ? k_color_focus_ring : color4f{ 1.f, 1.f, 1.f, 0.6f };
         row.detail.back_color = { 0.f, 0.f, 0.f, 0.f };
-        row.detail.set_pos(static_cast<int16_t>(x + 14), static_cast<int16_t>(y + 24));
+        row.detail.set_pos(static_cast<int16_t>(x + 14), static_cast<int16_t>(y + 32));
         row.detail.set_size(static_cast<uint16_t>(w - 28), 16);
     }
 }

@@ -87,7 +87,7 @@ private:
     static constexpr uint16_t k_card_w = 360;
     static constexpr uint16_t k_card_h = 240;
     static constexpr uint16_t k_friends_card_w = 600;
-    static constexpr uint16_t k_friend_row_h = 52;
+    static constexpr uint16_t k_friend_row_h = 62;
     static constexpr int k_friends_visible = 6;
     static constexpr uint16_t k_card_radius = 8;
     static constexpr uint16_t k_title_font_size = 20;
