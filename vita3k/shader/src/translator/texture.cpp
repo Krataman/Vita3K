@@ -236,6 +236,19 @@ spv::Id shader::usse::USSETranslatorVisitor::do_fetch_texture(const spv::Id tex,
         }
     }
 
+    // EXPERIMENT 2: no implicit derivatives at all inside the shader interlock critical section
+    if (m_program.is_fragment() && m_program.is_frag_color_used() && m_features.should_use_shader_interlock()
+        && (op == spv::OpImageSampleImplicitLod || op == spv::OpImageSampleProjImplicitLod)) {
+        op = (op == spv::OpImageSampleImplicitLod) ? spv::OpImageSampleExplicitLod : spv::OpImageSampleProjExplicitLod;
+        if (params.size() == 2) {
+            params.push_back(spv::ImageOperandsLodMask);
+            params.push_back(m_b.makeFloatConstant(0.0f));
+        } else if (params.size() >= 4 && params[2] == spv::ImageOperandsBiasMask) {
+            params[2] = spv::ImageOperandsLodMask;
+            params[3] = m_b.makeFloatConstant(0.0f);
+        }
+    }
+
     if (m_spirv_params.use_surface_lod && dim == 2 && op == spv::OpImageSampleImplicitLod && params.size() == 2) {
         const spv::Id u32 = m_b.makeUintType(32);
         spv::Id surface_mask = utils::create_access_chain(m_b, spv::StorageClassUniform, m_spirv_params.render_info_id, { m_b.makeIntConstant(FRAG_UNIFORM_surface_mask) });
