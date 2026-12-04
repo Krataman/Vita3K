@@ -817,4 +817,47 @@ bool Client::set_presence(const Presence &presence) {
     return true;
 }
 
+bool parse_message_received(const Bytes &notification, std::string &from, Message &message) {
+    Reader r(notification);
+    from = r.get_string(false);
+    const Bytes details = r.get_rawdata();
+    if (r.is_error())
+        return false;
+    // MessageDetails { string communicationId = 1; ... string subject = 6; string body = 7; bytes data = 8; }
+    return for_each_field(details.data(), details.size(), [&](uint32_t field, uint32_t wire, const uint8_t *value, uint64_t len) {
+        if (wire != 2)
+            return;
+        const std::string text(reinterpret_cast<const char *>(value), len);
+        switch (field) {
+        case 1: message.com_id = text; break;
+        case 6: message.subject = text; break;
+        case 7: message.body = text; break;
+        case 8: message.data.assign(value, value + len); break;
+        default: break;
+        }
+    });
+}
+
+bool Client::send_message(const Message &message, const std::vector<std::string> &npids) {
+    // MessageDetails, main type 0 (data attachment) by leaving it out
+    Bytes details;
+    put_pb_bytes(details, 1, reinterpret_cast<const uint8_t *>(message.com_id.data()), message.com_id.size());
+    put_pb_bytes(details, 6, reinterpret_cast<const uint8_t *>(message.subject.data()), message.subject.size());
+    put_pb_bytes(details, 7, reinterpret_cast<const uint8_t *>(message.body.data()), message.body.size());
+    put_pb_bytes(details, 8, message.data.data(), message.data.size());
+    // SendMessageRequest { bytes message = 1; repeated string npids = 2; }
+    Bytes pb;
+    put_pb_bytes(pb, 1, details.data(), details.size());
+    for (const auto &npid : npids)
+        put_pb_bytes(pb, 2, reinterpret_cast<const uint8_t *>(npid.data()), npid.size());
+    Writer w;
+    w.put_rawdata(pb);
+    const auto reply = request(CommandType::SendMessage, w.data);
+    if (!reply || reply->empty() || (*reply)[0] != static_cast<uint8_t>(ErrorType::NoError)) {
+        LOG_WARN("RPCN: sending a message failed");
+        return false;
+    }
+    return true;
+}
+
 } // namespace rpcn

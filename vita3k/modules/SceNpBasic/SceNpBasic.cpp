@@ -69,6 +69,12 @@ struct SceNpBasicGamePresence {
 };
 static_assert(sizeof(SceNpBasicGamePresence) == 0x1D0);
 
+struct SceNpBasicInGameDataMessage {
+    SceUChar8 data[128];
+    SceUInt32 dataSize;
+};
+static_assert(sizeof(SceNpBasicInGameDataMessage) == 132);
+
 static std::shared_ptr<np::basic::Friends> rpcn_friends(EmuEnvState &emuenv) {
     if (!emuenv.np.rpcn.active)
         return nullptr;
@@ -110,6 +116,7 @@ EXPORT(int, sceNpBasicCheckCallback) {
     if (!h.npid_buffer) {
         h.npid_buffer = alloc(emuenv.mem, sizeof(np::SceNpId), "SceNpBasic npid");
         h.presence_buffer = alloc(emuenv.mem, sizeof(SceNpBasicGamePresence), "SceNpBasic presence");
+        h.message_buffer = alloc(emuenv.mem, sizeof(SceNpBasicInGameDataMessage), "SceNpBasic message");
     }
     const ThreadStateRef thread = emuenv.kernel.get_thread(thread_id);
     for (const auto &e : events) {
@@ -123,6 +130,15 @@ EXPORT(int, sceNpBasicCheckCallback) {
             if (h.online_status)
                 thread->call_guest(h.online_status, { h.npid_buffer, static_cast<uint32_t>(e.value), h.userdata });
             break;
+        case np::basic::Event::InGameData: {
+            auto *msg = Ptr<SceNpBasicInGameDataMessage>(h.message_buffer).get(emuenv.mem);
+            std::memset(msg, 0, sizeof(*msg));
+            msg->dataSize = static_cast<SceUInt32>(std::min(e.data.size(), sizeof(msg->data)));
+            std::memcpy(msg->data, e.data.data(), msg->dataSize);
+            if (h.in_game_data)
+                thread->call_guest(h.in_game_data, { h.npid_buffer, h.message_buffer, h.userdata });
+            break;
+        }
         case np::basic::Event::GamePresence:
             fill_game_presence(Ptr<SceNpBasicGamePresence>(h.presence_buffer).get(emuenv.mem), e.presence);
             if (h.game_presence)
@@ -243,6 +259,7 @@ EXPORT(int, sceNpBasicRegisterHandler, const SceNpBasicEventHandlers *handlers, 
     h.friend_list = handlers->friendListEventHandler;
     h.online_status = handlers->friendOnlineStatusEventHandler;
     h.game_presence = handlers->friendGamePresenceEventHandler;
+    h.in_game_data = handlers->inGameDataMessageEventHandler;
     h.userdata = userdata;
     const auto id = np::basic::com_id_from_guest(comm_id->data, comm_id->num);
     LOG_INFO("NP Basic: handlers registered for {}", std::string(id.begin(), id.end()));
@@ -258,8 +275,21 @@ EXPORT(int, sceNpBasicRegisterJoinGameAckHandler) {
     return UNIMPLEMENTED();
 }
 
-EXPORT(int, sceNpBasicSendInGameDataMessage) {
-    return UNIMPLEMENTED();
+EXPORT(int, sceNpBasicSendInGameDataMessage, const np::SceNpId *to, const SceNpBasicInGameDataMessage *message) {
+    const auto friends = rpcn_friends(emuenv);
+    if (!friends)
+        return UNIMPLEMENTED();
+    if (!to || !message || message->dataSize > sizeof(message->data))
+        return RET_ERROR(SCE_NP_BASIC_ERROR_INVALID_ARGUMENT);
+    const auto id = friends->current_com_id();
+    rpcn::Message m;
+    m.com_id.assign(id.begin(), id.end());
+    m.subject = np::basic::IN_GAME_DATA_SUBJECT;
+    m.data.assign(message->data, message->data + message->dataSize);
+    const std::string npid = npid_of(to);
+    LOG_INFO("NP Basic: in-game data message to {} ({} bytes)", npid, message->dataSize);
+    rpcn_send_message(emuenv.np.rpcn, m, { npid });
+    return 0;
 }
 
 EXPORT(int, sceNpBasicSetInGamePresence, const SceNpBasicInGamePresence *presence) {
