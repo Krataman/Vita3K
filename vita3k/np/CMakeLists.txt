@@ -7,6 +7,7 @@ add_library(np
     include/np/state.h
     include/np/signaling.h
     include/np/basic.h
+    include/np/matching2.h
     src/trophy/collection.cpp
     src/trophy/context.cpp
     src/trophy/trp_parser.cpp
@@ -15,6 +16,7 @@ add_library(np
     src/ticket.cpp
     src/signaling.cpp
     src/basic.cpp
+    src/matching2.cpp
 )
 
 target_include_directories(np PUBLIC include)

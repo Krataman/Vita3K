@@ -125,6 +125,10 @@ namespace np::basic {
 class Friends;
 } // namespace np::basic
 
+namespace np::matching2 {
+class Client;
+} // namespace np::matching2
+
 // What sceNpBasicRegisterHandler gave: the handler table (sdkVersion + function pointers) and its argument
 struct NpBasicHandlers {
     bool registered = false;
@@ -148,6 +152,8 @@ struct NpRpcnState {
     std::shared_ptr<np::signaling::Manager> signaling;
     // Friends and their presence, available while signed in to RPCN
     std::shared_ptr<np::basic::Friends> friends;
+    // Rooms, available while signed in to RPCN
+    std::shared_ptr<np::matching2::Client> matching2;
     std::thread login_thread;
     std::atomic<SceNpServiceState> service_state = SCE_NP_SERVICE_STATE_SIGNED_OUT;
     // Last state reported to the game's service state callbacks

@@ -155,6 +155,9 @@ public:
     // Runs the dormant thread's entry as a call with one argument from another thread and returns
     // its exit status once it ends. Used for the GXM display queue callback.
     uint32_t call_and_wait(Address arg);
+    // The same, but runs fn with the given arguments instead of the entry, e.g. a library callback the
+    // library calls from a thread of its own
+    uint32_t call_and_wait(Address fn, std::initializer_list<uint32_t> args);
 
     // Status and info
     ThreadStatus get_status() const;
@@ -277,7 +280,7 @@ private:
     WaitRequest request;
 
     // Resets what each run starts with and runs the entry with these arguments, under the thread lock
-    void begin_run(CPUContext ctx, std::initializer_list<uint32_t> args, bool run_entry_callback);
+    void begin_run(CPUContext ctx, std::initializer_list<uint32_t> args, bool run_entry_callback, Address fn = 0);
 
     // How a thread ends, each value stronger than the ones before it
     enum class Ending : uint8_t {

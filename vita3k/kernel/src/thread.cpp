@@ -184,7 +184,7 @@ int ThreadState::start(SceSize arglen, const Ptr<void> argp) {
     return SCE_KERNEL_OK;
 }
 
-void ThreadState::begin_run(CPUContext ctx, std::initializer_list<uint32_t> args, bool run_entry_callback) {
+void ThreadState::begin_run(CPUContext ctx, std::initializer_list<uint32_t> args, bool run_entry_callback, Address fn) {
     assert(held_flags.empty() && held_mutexes.empty() && held_rwlocks.empty());
     run_start_callback = run_entry_callback;
     returned_value = SCE_KERNEL_ERROR_NOT_DORMANT;
@@ -205,7 +205,7 @@ void ThreadState::begin_run(CPUContext ctx, std::initializer_list<uint32_t> args
     affinity_mask = init_affinity_mask;
     tls_slot(TLS_CURRENT_PRIORITY) = priority;
     tls_slot(TLS_CPU_AFFINITY_MASK) = affinity_mask;
-    ctx.place_call(mem, entry_point, cpu->return_pc, args);
+    ctx.place_call(mem, fn ? fn : entry_point, cpu->return_pc, args);
     cpu->set_context(ctx);
     update_status(ThreadStatus::running);
 }
@@ -517,6 +517,15 @@ uint32_t ThreadState::call_and_wait(Address arg) {
     if (status != ThreadStatus::dormant)
         return SCE_KERNEL_ERROR_NOT_DORMANT;
     begin_run(initial_context(stack.get() + stack_size), { arg }, false);
+    cv.wait(lock, [&] { return status == ThreadStatus::dormant || status == ThreadStatus::deleted; });
+    return returned_value;
+}
+
+uint32_t ThreadState::call_and_wait(Address fn, std::initializer_list<uint32_t> args) {
+    std::unique_lock<std::mutex> lock(thread_mutex);
+    if (status != ThreadStatus::dormant)
+        return SCE_KERNEL_ERROR_NOT_DORMANT;
+    begin_run(initial_context(stack.get() + stack_size), args, false, fn);
     cv.wait(lock, [&] { return status == ThreadStatus::dormant || status == ThreadStatus::deleted; });
     return returned_value;
 }

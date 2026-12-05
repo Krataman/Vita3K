@@ -2,6 +2,7 @@ add_library(
     rpcn
     STATIC
     include/rpcn/client.h
+    include/rpcn/pb.h
     include/rpcn/types.h
     src/client.cpp
 )
