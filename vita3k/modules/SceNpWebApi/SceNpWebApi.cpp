@@ -237,17 +237,23 @@ std::string friend_list(EmuEnvState &emuenv, const std::string &path) {
         const bool here = f.online && f.presence.com_id == com_id;
         if ((in_context && !here) || (online_only && !f.online))
             continue;
-        std::string presence = fmt::format(R"json("onlineStatus":"{}")json", f.online ? "online" : "offline");
+        // Minecraft reads the game status and data of a friend in this game from incontextInfoList only
+        const std::string status = fmt::format(R"json("onlineStatus":"{}")json", f.online ? "online" : "offline");
+        std::string primary = status;
+        std::string in_context;
         if (here) {
-            presence += fmt::format(R"json(,"platform":"PSVITA","gameTitleInfo":{{"npTitleId":"{}","titleName":"{}"}},"gameStatus":"{}")json",
+            const std::string game = fmt::format(R"json(,"platform":"PSVITA","gameTitleInfo":{{"npTitleId":"{}","titleName":"{}"}},"gameStatus":"{}")json",
                 emuenv.io.title_id + "_00", json_escape(f.presence.title), json_escape(f.presence.status));
+            primary += game;
+            std::string entry = status + game;
             if (!f.presence.data.empty())
-                presence += fmt::format(R"json(,"gameData":"{}")json", base64_encode(f.presence.data.data(), f.presence.data.size()));
+                entry += fmt::format(R"json(,"gameData":"{}")json", base64_encode(f.presence.data.data(), f.presence.data.size()));
+            in_context = fmt::format(R"json(,"incontextInfoList":[{{{}}}])json", entry);
         }
         if (!items.empty())
             items += ',';
-        items += fmt::format(R"json({{"onlineId":"{}","npId":"{}","region":"cz","avatarUrl":"","presence":{{"primaryInfo":{{{}}}}}}})json",
-            json_escape(f.npid), web_npid(f.npid), presence);
+        items += fmt::format(R"json({{"onlineId":"{}","npId":"{}","region":"cz","avatarUrl":"","presence":{{"onlineStatus":"{}","primaryInfo":{{{}}}{}}}}})json",
+            json_escape(f.npid), web_npid(f.npid), f.online ? "online" : "offline", primary, in_context);
         count++;
     }
     return fmt::format(R"json({{"friendList":[{}],"start":0,"size":{},"totalResults":{}}})json", items, count, count);
