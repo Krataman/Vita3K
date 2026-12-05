@@ -253,8 +253,12 @@ std::string friend_list(EmuEnvState &emuenv, const std::string &path) {
         }
         if (!items.empty())
             items += ',';
-        items += fmt::format(R"json({{"onlineId":"{}","npId":"{}","region":"cz","avatarUrl":"","presence":{{"onlineStatus":"{}","primaryInfo":{{{}}}{}}}}})json",
-            json_escape(f.npid), web_npid(f.npid), f.online ? "online" : "offline", primary, in_context);
+        // Like PSN: presenceType=incontext answers with incontextInfoList only, the others with primaryInfo. Minecraft
+        // parses both into the same structure, and primaryInfo (without game data) clears the game data again.
+        const bool want_in_context = path.find("presenceType=incontext") != std::string::npos;
+        const std::string presence_body = want_in_context ? in_context : fmt::format(R"json(,"primaryInfo":{{{}}})json", primary);
+        items += fmt::format(R"json({{"onlineId":"{}","npId":"{}","region":"cz","avatarUrl":"","presence":{{"onlineStatus":"{}"{}}}}})json",
+            json_escape(f.npid), web_npid(f.npid), f.online ? "online" : "offline", presence_body);
         count++;
     }
     return fmt::format(R"json({{"friendList":[{}],"start":0,"size":{},"totalResults":{}}})json", items, count, count);
