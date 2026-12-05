@@ -541,7 +541,11 @@ public:
         write(off, value);
         return off;
     }
+    // NONE (a NULL pointer) for no data: games tell an attribute without data by its NULL pointer, e.g. Minecraft
+    // only connects a slot when the host's member attribute 0x59 has none
     uint32_t bytes(const uint8_t *data, size_t size) {
+        if (!size)
+            return NONE;
         const uint32_t off = reserve(size, 4);
         if (size)
             std::memcpy(buf.data() + off, data, size);
@@ -1242,6 +1246,7 @@ static void handle_notification(EmuEnvState &emuenv, rpcn::NotificationType type
         }
         g.ptr(info + offsetof(SceNpMatching2RoomDataInternalUpdateInfo, newRoomBinAttrInternal), list);
         g.write<uint32_t>(info + offsetof(SceNpMatching2RoomDataInternalUpdateInfo, newRoomBinAttrInternalNum), static_cast<uint32_t>(changed.size()));
+        LOG_INFO("Matching2: room {} data updated, {} changed attribute(s) of {} ids from RPCN", u.room_id, changed.size(), u.new_bin_attr_ids.size());
         const Address guest = g.commit(emuenv.mem, "SceNpMatching2 room event");
         call_guest(emuenv, fn, { ctx_id, 0, lo(u.room_id), hi(u.room_id), ROOM_EVENT_UPDATED_ROOM_DATA_INTERNAL, guest, arg }, guest);
         break;
@@ -1287,6 +1292,7 @@ static void handle_notification(EmuEnvState &emuenv, rpcn::NotificationType type
         }
         g.ptr(info + offsetof(SceNpMatching2RoomMemberDataInternalUpdateInfo, newRoomMemberBinAttrInternal), list);
         g.write<uint32_t>(info + offsetof(SceNpMatching2RoomMemberDataInternalUpdateInfo, newRoomMemberBinAttrInternalNum), static_cast<uint32_t>(changed.size()));
+        LOG_INFO("Matching2: member {} data updated in room {}, {} changed attribute(s)", u.member.member_id, u.room_id, changed.size());
         const Address guest = g.commit(emuenv.mem, "SceNpMatching2 room event");
         call_guest(emuenv, fn, { ctx_id, 0, lo(u.room_id), hi(u.room_id), ROOM_EVENT_UPDATED_ROOM_MEMBER_DATA_INTERNAL, guest, arg }, guest);
         break;
