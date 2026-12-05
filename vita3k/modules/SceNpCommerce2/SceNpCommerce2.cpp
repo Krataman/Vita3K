@@ -85,7 +85,10 @@ EXPORT(int, sceNpCommerce2GetCategoryContentsGetResult) {
 }
 
 EXPORT(int, sceNpCommerce2GetCategoryContentsStart) {
-    return UNIMPLEMENTED();
+    // Like CreateSessionStart: without a store server the request fails, so games don't read an unfilled result.
+    // Minecraft: PlayStation Vita Edition otherwise takes a random number of contents from it and asks for each one,
+    // hundreds of millions of calls that keep its PSN services thread from ever getting further.
+    return RET_ERROR(SCE_NP_ERROR_SIGNED_OUT);
 }
 
 EXPORT(int, sceNpCommerce2GetCategoryInfo) {
@@ -153,7 +156,8 @@ EXPORT(int, sceNpCommerce2GetProductInfoListStart) {
 }
 
 EXPORT(int, sceNpCommerce2GetProductInfoStart) {
-    return UNIMPLEMENTED();
+    // Fails like GetCategoryContentsStart
+    return RET_ERROR(SCE_NP_ERROR_SIGNED_OUT);
 }
 
 EXPORT(int, sceNpCommerce2GetSessionInfo) {
