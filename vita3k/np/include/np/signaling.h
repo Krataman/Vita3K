@@ -96,8 +96,9 @@ public:
     std::optional<ConnectionInfo> get_connection(int32_t ctx_id, uint32_t conn_id);
     std::optional<uint32_t> find_connection(int32_t ctx_id, const std::string &npid);
 
-    // Events to deliver to the game, from its own thread
-    std::vector<PendingEvent> take_events();
+    // Events to deliver to the game, from its own thread: those of the contexts with a handler, or those of one
+    // context (Matching2 contexts have no handler and deliver their events themselves)
+    std::vector<PendingEvent> take_events(std::optional<int32_t> ctx_id = std::nullopt);
 
 private:
     struct Context {

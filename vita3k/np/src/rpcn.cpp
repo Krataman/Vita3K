@@ -19,6 +19,7 @@
 #include <np/state.h>
 
 #include <np/basic.h>
+#include <np/matching2.h>
 #include <np/signaling.h>
 #include <rpcn/client.h>
 #include <util/log.h>
@@ -37,9 +38,12 @@ void rpcn_start(NpRpcnState &state, const std::string &host, const std::string &
     state.client = std::make_shared<rpcn::Client>();
     state.signaling = std::make_shared<np::signaling::Manager>(state.client, npid);
     state.friends = std::make_shared<np::basic::Friends>();
+    state.matching2 = std::make_shared<np::matching2::Client>(state.client);
     // RPCN tells us when another player looks for our address, so the signaling can reach out too, and about friends
-    state.client->set_notification_handler([signaling = std::weak_ptr(state.signaling), friends = std::weak_ptr(state.friends)](rpcn::NotificationType type, const rpcn::Bytes &data) {
+    state.client->set_notification_handler([signaling = std::weak_ptr(state.signaling), friends = std::weak_ptr(state.friends), matching2 = std::weak_ptr(state.matching2)](rpcn::NotificationType type, const rpcn::Bytes &data) {
         if (const auto f = friends.lock(); f && f->on_notification(type, data))
+            return;
+        if (const auto m = matching2.lock(); m && m->on_notification(type, data))
             return;
         if (type != rpcn::NotificationType::SignalingHelper)
             return;
@@ -77,6 +81,7 @@ void rpcn_stop(NpRpcnState &state) {
     // Before the client goes, so peers are told the connections end
     state.signaling.reset();
     state.friends.reset();
+    state.matching2.reset();
     if (state.client) {
         state.client->disconnect();
         state.client.reset();

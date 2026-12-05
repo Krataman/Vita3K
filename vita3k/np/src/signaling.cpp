@@ -189,6 +189,8 @@ std::optional<uint32_t> Manager::activate(int32_t ctx_id, const std::string &npi
         fresh.npid = npid;
         conn = &connections.emplace(fresh.id, fresh).first->second;
     }
+    // The context that asks last owns it, e.g. Matching2 after an NpSignaling context of the same game
+    conn->ctx_id = ctx_id;
     conn->we_activated = true;
     conn->local_session = next_session++;
     if (conn->status != CONN_STATUS_ACTIVE) {
@@ -235,10 +237,16 @@ std::optional<uint32_t> Manager::find_connection(int32_t ctx_id, const std::stri
     return conn->id;
 }
 
-std::vector<PendingEvent> Manager::take_events() {
+std::vector<PendingEvent> Manager::take_events(std::optional<int32_t> ctx_id) {
     const std::lock_guard lock(mutex);
     std::vector<PendingEvent> taken;
-    taken.swap(events);
+    std::erase_if(events, [&](const PendingEvent &e) {
+        // Contexts without a handler belong to Matching2, which asks for its own
+        const bool take = ctx_id ? e.ctx_id == *ctx_id : e.handler != 0;
+        if (take)
+            taken.push_back(e);
+        return take;
+    });
     return taken;
 }
 
