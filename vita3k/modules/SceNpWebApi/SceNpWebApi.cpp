@@ -39,6 +39,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <random>
 
 #include <cstring>
 #include <map>
@@ -287,7 +288,12 @@ void answer(EmuEnvState &emuenv, Request &req, const std::string &body) {
         LOG_INFO("WebApi: friend list {}", req.response);
     } else if (req.api_group == "sessionInvitation" && path == "/v1/sessions/" && req.method == 1) {
         // Sessions are not stored anywhere yet; the game gets an id so hosting goes on
-        req.response = fmt::format(R"json({{"sessionId":"vita3k-{}-{}"}})json", emuenv.np.rpcn.npid, next_session++);
+        // PSN session ids are UUIDs, and Minecraft keeps one in its game data, so the id looks like one
+        const uint32_t n = next_session++;
+        const uint64_t r = (static_cast<uint64_t>(std::random_device{}()) << 32) ^ std::random_device{}();
+        req.response = fmt::format(R"json({{"sessionId":"{:08X}-{:04X}-4{:03X}-8{:03X}-{:012X}"}})json",
+            static_cast<uint32_t>(r), n & 0xFFFF, static_cast<uint32_t>(r >> 32) & 0xFFF, static_cast<uint32_t>(r >> 44) & 0xFFF, r & 0xFFFFFFFFFFFFull);
+        LOG_INFO("WebApi: session created: {}", req.response);
     } else {
         req.status = 404;
         req.response = R"json({"error":{"code":2105356,"message":"Not found (Vita3K)"}})json";
