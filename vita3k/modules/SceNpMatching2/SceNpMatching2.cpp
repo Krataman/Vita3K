@@ -895,23 +895,17 @@ struct Matching2State {
     Address context_cb = 0, context_arg = 0;
 
     ThreadStateRef cb_thread;
-    std::thread worker;
     std::condition_variable cv;
     std::deque<std::function<void()>> tasks;
-    bool stop = false;
 
-    ~Matching2State() {
-        // At exit without sceNpMatching2Term the worker may be inside a guest call; leave it
-        stop = true;
-        cv.notify_all();
-        if (worker.joinable())
-            worker.detach();
-    }
+    // Each Init starts a worker of a new generation; a worker ends once the generation changes
+    uint32_t generation = 0;
 };
 
 static Matching2State &state() {
-    static Matching2State s;
-    return s;
+    // Never destroyed: at exit the worker may still wait on its condition variable, or be inside a guest call
+    static Matching2State *s = new Matching2State;
+    return *s;
 }
 
 // A guest call on the library's callback thread; frees the event data once the callback returns
@@ -1026,14 +1020,14 @@ static void poll_signaling(EmuEnvState &emuenv) {
 
 static void handle_notification(EmuEnvState &emuenv, rpcn::NotificationType type, const m2::Bytes &data);
 
-static void worker_loop(EmuEnvState &emuenv) {
+static void worker_loop(EmuEnvState &emuenv, uint32_t generation) {
     auto &s = state();
     while (true) {
         std::function<void()> task;
         {
             std::unique_lock lock(s.mutex);
-            s.cv.wait_for(lock, std::chrono::milliseconds(50), [&] { return s.stop || !s.tasks.empty(); });
-            if (s.stop)
+            s.cv.wait_for(lock, std::chrono::milliseconds(50), [&] { return s.generation != generation || !s.tasks.empty(); });
+            if (s.generation != generation)
                 return;
             if (!s.tasks.empty()) {
                 task = std::move(s.tasks.front());
@@ -1361,9 +1355,9 @@ EXPORT(int, sceNpMatching2Init, uint32_t poolSize, int32_t threadPriority, int32
         if (!s.cb_thread)
             return RET_ERROR(SCE_NP_MATCHING2_ERROR_ALREADY_INITIALIZED);
     }
-    s.stop = false;
     s.tasks.clear();
-    s.worker = std::thread(worker_loop, std::ref(emuenv));
+    // Detached: a worker inside a guest call when the game ends must not hold up the exit
+    std::thread(worker_loop, std::ref(emuenv), ++s.generation).detach();
     s.inited = true;
     if (const auto m = rpcn_matching2(emuenv))
         m->set_notification_handler([&emuenv](rpcn::NotificationType type, const m2::Bytes &data) {
@@ -1376,14 +1370,13 @@ EXPORT(int, sceNpMatching2Init, uint32_t poolSize, int32_t threadPriority, int32
 
 EXPORT(int, sceNpMatching2Term) {
     auto &s = state();
-    std::thread worker;
     {
         const std::lock_guard lock(s.mutex);
         if (!s.inited)
             return RET_ERROR(SCE_NP_MATCHING2_ERROR_NOT_INITIALIZED);
         s.inited = false;
-        s.stop = true;
-        worker = std::move(s.worker);
+        s.generation++;
+        s.tasks.clear();
         if (const auto sig = rpcn_signaling(emuenv))
             for (auto &[id, ctx] : s.contexts) {
                 leave_room_state(emuenv, ctx);
@@ -1393,8 +1386,6 @@ EXPORT(int, sceNpMatching2Term) {
         s.contexts.clear();
     }
     s.cv.notify_all();
-    if (worker.joinable())
-        worker.join();
     if (const auto m = rpcn_matching2(emuenv))
         m->set_notification_handler(nullptr);
     return 0;
