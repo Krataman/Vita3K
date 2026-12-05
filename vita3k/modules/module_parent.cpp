@@ -164,7 +164,7 @@ CallResult call_import(EmuEnvState &emuenv, CPUState &cpu, uint32_t nid, SceUID 
     static const bool trace_np = std::getenv("VITA3K_TRACE_NP") != nullptr;
     if (trace_np) {
         const std::string_view name = import_name(nid);
-        if (!name.contains("CheckCallback") && (name.starts_with("sceNp") || name.starts_with("sceAppUtil") || name.starts_with("sceAppMgr") || name.starts_with("_sceAppMgr") || name.starts_with("sceInvitation") || name.starts_with("sceGameCustom") || name.starts_with("sceSysmodule")))
+        if (!name.contains("CheckCallback") && (name.starts_with("sceNp") || name.starts_with("sceAppUtil") || name.starts_with("sceAppMgr") || name.starts_with("_sceAppMgr") || name.starts_with("sceInvitation") || name.starts_with("sceGameCustom") || name.starts_with("sceSysmodule") || (name.starts_with("sceNet") && !name.starts_with("sceNetCtl"))))
             LOG_INFO("TRACE {} lr={} r0={} r1={} r2={} r3={}", name, log_hex(cpu.get_lr()), log_hex(cpu.get_reg(0)), log_hex(cpu.get_reg(1)), log_hex(cpu.get_reg(2)), log_hex(cpu.get_reg(3)));
     }
     const ImportFn *fn = resolve_import(nid);

@@ -298,6 +298,9 @@ void answer(EmuEnvState &emuenv, Request &req, const std::string &body) {
         req.response = fmt::format(R"json({{"sessionId":"{:08X}-{:04X}-4{:03X}-8{:03X}-{:012X}"}})json",
             static_cast<uint32_t>(r), n & 0xFFFF, static_cast<uint32_t>(r >> 32) & 0xFFF, static_cast<uint32_t>(r >> 44) & 0xFFF, r & 0xFFFFFFFFFFFFull);
         LOG_INFO("WebApi: session created: {}", req.response);
+    } else if (req.api_group == "sessionInvitation" && path.starts_with("/v1/sessions/") && path.ends_with("/members") && (req.method == 1 || req.method == 3)) {
+        // Joining or leaving a session; nothing is stored, the room does the work
+        req.status = 204;
     } else {
         req.status = 404;
         req.response = R"json({"error":{"code":2105356,"message":"Not found (Vita3K)"}})json";
