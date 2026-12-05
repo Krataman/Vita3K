@@ -99,6 +99,8 @@ public:
     // Events to deliver to the game, from its own thread: those of the contexts with a handler, or those of one
     // context (Matching2 contexts have no handler and deliver their events themselves)
     std::vector<PendingEvent> take_events(std::optional<int32_t> ctx_id = std::nullopt);
+    // The host's address on the network it reaches RPCN through, network byte order
+    uint32_t local_ipv4() const;
 
 private:
     struct Context {
@@ -150,7 +152,6 @@ private:
     void send_helper_packet();
     void queue_event(const Connection &conn, int32_t event, int32_t error = 0);
     Connection *find_by_npid(const std::string &npid);
-    uint32_t local_ipv4() const;
 };
 
 } // namespace np::signaling

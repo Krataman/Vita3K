@@ -1075,6 +1075,8 @@ static void finish_request(EmuEnvState &emuenv, const RequestTarget &t, uint16_t
     const Address guest = data && !error ? data->commit(emuenv.mem, "SceNpMatching2 event") : 0;
     if (error)
         LOG_WARN("Matching2: request {} (event {:#x}) failed with {:#x}", t.req_id, event, error);
+    else
+        LOG_INFO("Matching2: request {} (event {:#x}) done", t.req_id, event);
     call_guest(emuenv, t.cb, { t.ctx_id, t.req_id, event, error, guest, t.arg }, guest);
 }
 
@@ -2033,10 +2035,11 @@ EXPORT(int, sceNpMatching2SignalingGetLocalNetInfo, Ptr<SceNpMatching2SignalingN
     if (!netinfo)
         return RET_ERROR(SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT);
     auto &n = *netinfo.get(emuenv.mem);
-    n.localAddr = 0;
-    n.mappedAddr = 0;
-    n.natStatus = 1; // NAT type 2, the usual home router
-    STUBBED("addresses not filled");
+    // The address other players reach this one at; without a NAT traversal of our own the same for both
+    const auto sig = rpcn_signaling(emuenv);
+    n.localAddr = sig ? sig->local_ipv4() : 0;
+    n.mappedAddr = n.localAddr;
+    n.natStatus = 2; // NAT type 2, the usual home router
     return 0;
 }
 
