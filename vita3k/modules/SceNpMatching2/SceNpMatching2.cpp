@@ -1353,6 +1353,16 @@ static void handle_notification(EmuEnvState &emuenv, rpcn::NotificationType type
 EXPORT(int, sceNpMatching2Init, uint32_t poolSize, int32_t threadPriority, int32_t cpuAffinityMask, uint32_t threadStackSize) {
     auto &s = state();
     const std::lock_guard lock(s.mutex);
+    // The state outlives the app: after a relaunch its thread is not one of this kernel's, and the app that
+    // initialized the library is gone
+    if (s.cb_thread && emuenv.kernel.get_thread(s.cb_thread->id) != s.cb_thread) {
+        s.cb_thread = {};
+        s.inited = false;
+        s.tasks.clear();
+        s.contexts.clear();
+        s.context_cb = 0;
+        s.context_arg = 0;
+    }
     if (s.inited)
         return RET_ERROR(SCE_NP_MATCHING2_ERROR_ALREADY_INITIALIZED);
     if (!s.cb_thread) {
