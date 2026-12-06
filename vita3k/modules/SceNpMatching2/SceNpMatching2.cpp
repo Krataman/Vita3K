@@ -39,13 +39,11 @@
 #include <util/log.h>
 
 #include <algorithm>
-#include <condition_variable>
 #include <cstddef>
 #include <cstring>
 #include <deque>
 #include <functional>
 #include <map>
-#include <thread>
 
 namespace m2 = np::matching2;
 
@@ -901,25 +899,23 @@ struct Matching2State {
     uint32_t next_req_id = 1;
     Address context_cb = 0, context_arg = 0;
 
+    // The library's thread: runs the queued tasks and polls signaling, and calls the game's callbacks.
+    // Created by the first Init, it runs until the app ends.
     ThreadStateRef cb_thread;
-    std::condition_variable cv;
     std::deque<std::function<void()>> tasks;
-
-    // Each Init starts a worker of a new generation; a worker ends once the generation changes
-    uint32_t generation = 0;
 };
 
 static Matching2State &state() {
-    // Never destroyed: at exit the worker may still wait on its condition variable, or be inside a guest call
+    // Never destroyed: the library's thread may still use it while the app ends
     static Matching2State *s = new Matching2State;
     return *s;
 }
 
-// A guest call on the library's callback thread; frees the event data once the callback returns
+// A guest call from a task, on the library's thread; frees the event data once the callback returns
 static void call_guest(EmuEnvState &emuenv, Address fn, std::initializer_list<uint32_t> args, Address data = 0) {
     auto &s = state();
     if (fn && s.cb_thread)
-        s.cb_thread->call_and_wait(fn, args);
+        s.cb_thread->call_guest(fn, args);
     if (data)
         free(emuenv.mem, data);
 }
@@ -933,7 +929,6 @@ static void queue_task(std::function<void()> task) {
         const std::lock_guard lock(s.mutex);
         s.tasks.push_back(std::move(task));
     }
-    s.cv.notify_one();
 }
 
 static std::shared_ptr<m2::Client> rpcn_matching2(EmuEnvState &emuenv) {
@@ -1027,15 +1022,13 @@ static void poll_signaling(EmuEnvState &emuenv) {
 
 static void handle_notification(EmuEnvState &emuenv, rpcn::NotificationType type, const m2::Bytes &data);
 
-static void worker_loop(EmuEnvState &emuenv, uint32_t generation) {
+// The entry of the library's thread SceNpMatching2Callback
+static uint32_t worker_thread(EmuEnvState &emuenv, ThreadState &thread) {
     auto &s = state();
     while (true) {
         std::function<void()> task;
         {
-            std::unique_lock lock(s.mutex);
-            s.cv.wait_for(lock, std::chrono::milliseconds(50), [&] { return s.generation != generation || !s.tasks.empty(); });
-            if (s.generation != generation)
-                return;
+            const std::lock_guard lock(s.mutex);
             if (!s.tasks.empty()) {
                 task = std::move(s.tasks.front());
                 s.tasks.pop_front();
@@ -1043,7 +1036,10 @@ static void worker_loop(EmuEnvState &emuenv, uint32_t generation) {
         }
         if (task)
             task();
-        poll_signaling(emuenv);
+        else if (thread.delay_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(20), false) != SCE_KERNEL_OK)
+            return 0;
+        if (s.inited)
+            poll_signaling(emuenv);
     }
 }
 
@@ -1362,13 +1358,14 @@ EXPORT(int, sceNpMatching2Init, uint32_t poolSize, int32_t threadPriority, int32
     if (!s.cb_thread) {
         const int priority = threadPriority ? threadPriority : SCE_KERNEL_DEFAULT_PRIORITY_USER;
         const int stack = threadStackSize ? static_cast<int>(threadStackSize) : 0x4000;
-        s.cb_thread = emuenv.kernel.create_thread(emuenv.mem, "SceNpMatching2Callback", Ptr<const void>(0), priority, cpuAffinityMask, stack, 0);
+        const HostEntry entry = [&emuenv](ThreadState &thread) { return worker_thread(emuenv, thread); };
+        s.cb_thread = emuenv.kernel.create_thread(emuenv.mem, "SceNpMatching2Callback", entry, priority, cpuAffinityMask, stack, 0);
         if (!s.cb_thread)
             return RET_ERROR(SCE_NP_MATCHING2_ERROR_ALREADY_INITIALIZED);
+        if (const int err = s.cb_thread->start(0, Ptr<void>()))
+            return err;
     }
     s.tasks.clear();
-    // Detached: a worker inside a guest call when the game ends must not hold up the exit
-    std::thread(worker_loop, std::ref(emuenv), ++s.generation).detach();
     s.inited = true;
     if (const auto m = rpcn_matching2(emuenv))
         m->set_notification_handler([&emuenv](rpcn::NotificationType type, const m2::Bytes &data) {
@@ -1386,7 +1383,6 @@ EXPORT(int, sceNpMatching2Term) {
         if (!s.inited)
             return RET_ERROR(SCE_NP_MATCHING2_ERROR_NOT_INITIALIZED);
         s.inited = false;
-        s.generation++;
         s.tasks.clear();
         if (const auto sig = rpcn_signaling(emuenv))
             for (auto &[id, ctx] : s.contexts) {
@@ -1396,7 +1392,6 @@ EXPORT(int, sceNpMatching2Term) {
             }
         s.contexts.clear();
     }
-    s.cv.notify_all();
     if (const auto m = rpcn_matching2(emuenv))
         m->set_notification_handler(nullptr);
     return 0;
