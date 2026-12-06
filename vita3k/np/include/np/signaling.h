@@ -23,6 +23,7 @@
 // ports (Vita3K maps a P2P socket to port + vport), so the two do not collide.
 
 #include <mem/util.h>
+#include <rpcn/vport.h>
 
 #include <atomic>
 #include <chrono>
@@ -74,10 +75,13 @@ struct ConnectionInfo {
     int32_t status = CONN_STATUS_INACTIVE;
     std::string npid;
     uint32_t ip = 0; // network byte order
+    uint16_t port = 0; // host byte order, the peer's P2P (signaling) port
     uint32_t rtt_us = 0;
 };
 
-class Manager {
+// Also the transport of the RPCN P2P sockets (rpcn::VportHub): one UDP port carries signaling (vport 0) and the
+// games' P2P traffic, as in RPCS3, so a NAT only has to map that one port
+class Manager : public rpcn::P2PTransport {
 public:
     Manager(std::shared_ptr<rpcn::Client> client, std::string self_npid);
     ~Manager();
@@ -101,6 +105,13 @@ public:
     std::vector<PendingEvent> take_events(std::optional<int32_t> ctx_id = std::nullopt);
     // The host's address on the network it reaches RPCN through, network byte order
     uint32_t local_ipv4() const;
+    // The UDP socket is open
+    bool ok() const { return sock != -1; }
+
+    // rpcn::P2PTransport
+    uint16_t port() const override;
+    bool send_to(const uint8_t *data, size_t size, uint32_t addr, uint16_t port) override;
+    void set_data_handler(DataHandler handler) override;
 
 private:
     struct Context {
@@ -142,6 +153,8 @@ private:
     uint32_t next_session = 1;
 
     intptr_t sock = -1;
+    std::mutex handler_mutex;
+    DataHandler data_handler;
     std::thread thread;
     std::atomic<bool> stop = false;
     std::chrono::steady_clock::time_point last_helper;

@@ -56,9 +56,14 @@ using namespace std::chrono_literals;
 
 // Packet between Vita3K instances: magic, version, command, sender NPID, sender time, echoed time, session
 constexpr uint8_t MAGIC[4] = { 'V', '3', 'K', 'S' };
-constexpr uint8_t VERSION = 2;
+constexpr uint8_t VERSION = 3;
 constexpr size_t NPID_SIZE = 16;
 constexpr size_t PACKET_SIZE = 4 + 1 + 1 + NPID_SIZE + 8 + 8 + 4;
+// Every packet on the port starts with a little-endian u16 destination vport, as in RPCS3. vport 0 carries
+// signaling (subset 1) and the answers of RPCN's UDP helper (subset 0); the others are P2P socket traffic.
+constexpr size_t VPORT_0_HEADER_SIZE = 3;
+constexpr uint8_t SUBSET_RPCN = 0;
+constexpr uint8_t SUBSET_SIGNALING = 1;
 
 enum Command : uint8_t {
     CMD_CONNECT = 1,
@@ -226,7 +231,7 @@ std::optional<ConnectionInfo> Manager::get_connection(int32_t ctx_id, uint32_t c
     const auto it = connections.find(conn_id);
     if (it == connections.end() || it->second.ctx_id != ctx_id)
         return std::nullopt;
-    return ConnectionInfo{ it->second.status, it->second.npid, it->second.ip, it->second.rtt_us };
+    return ConnectionInfo{ it->second.status, it->second.npid, it->second.ip, it->second.port, it->second.rtt_us };
 }
 
 std::optional<uint32_t> Manager::find_connection(int32_t ctx_id, const std::string &npid) {
@@ -271,7 +276,8 @@ void Manager::on_signaling_helper(const std::string &npid, const rpcn::Signaling
 void Manager::send_packet(uint8_t command, uint32_t ip, uint16_t port, uint64_t echo, uint32_t session) {
     if (sock == -1 || !ip)
         return;
-    uint8_t packet[PACKET_SIZE] = {};
+    uint8_t raw[VPORT_0_HEADER_SIZE + PACKET_SIZE] = { 0, 0, SUBSET_SIGNALING };
+    uint8_t *packet = raw + VPORT_0_HEADER_SIZE;
     std::memcpy(packet, MAGIC, 4);
     packet[4] = VERSION;
     packet[5] = command;
@@ -280,11 +286,40 @@ void Manager::send_packet(uint8_t command, uint32_t ip, uint16_t port, uint64_t 
     put_u64(packet + 6 + NPID_SIZE + 8, echo);
     for (int i = 0; i < 4; i++)
         packet[6 + NPID_SIZE + 16 + i] = static_cast<uint8_t>(session >> (8 * i));
-    const sockaddr_in to = make_addr(ip, port);
-    sendto(static_cast<socket_t>(sock), reinterpret_cast<const char *>(packet), PACKET_SIZE, 0, reinterpret_cast<const sockaddr *>(&to), sizeof(to));
+    send_to(raw, sizeof(raw), ip, port);
 }
 
-void Manager::handle_packet(const uint8_t *data, size_t size, uint32_t ip, uint16_t port) {
+uint16_t Manager::port() const {
+    return SIGNALING_PORT;
+}
+
+bool Manager::send_to(const uint8_t *data, size_t size, uint32_t addr, uint16_t port) {
+    if (sock == -1 || !addr)
+        return false;
+    const sockaddr_in to = make_addr(addr, port);
+    return sendto(static_cast<socket_t>(sock), reinterpret_cast<const char *>(data), static_cast<int>(size), 0, reinterpret_cast<const sockaddr *>(&to), sizeof(to)) >= 0;
+}
+
+void Manager::set_data_handler(DataHandler handler) {
+    const std::lock_guard lock(handler_mutex);
+    data_handler = std::move(handler);
+}
+
+void Manager::handle_packet(const uint8_t *raw, size_t raw_size, uint32_t ip, uint16_t port) {
+    if (raw_size < 2)
+        return;
+    if (raw[0] || raw[1]) {
+        // P2P socket traffic
+        const std::lock_guard lock(handler_mutex);
+        if (data_handler)
+            data_handler(ip, port, raw, raw_size);
+        return;
+    }
+    // The helper's answers (our address as RPCN sees it) are not needed here
+    if (raw_size < VPORT_0_HEADER_SIZE || raw[2] != SUBSET_SIGNALING)
+        return;
+    const uint8_t *data = raw + VPORT_0_HEADER_SIZE;
+    const size_t size = raw_size - VPORT_0_HEADER_SIZE;
     if (size < PACKET_SIZE || std::memcmp(data, MAGIC, 4) != 0 || data[4] != VERSION)
         return; // also drops the answers of RPCN's UDP helper, which carry nothing needed here
     const uint8_t command = data[5];
@@ -409,7 +444,8 @@ void Manager::send_helper_packet() {
 }
 
 void Manager::run() {
-    uint8_t buf[512];
+    std::vector<uint8_t> storage(65536);
+    uint8_t *buf = storage.data();
     while (!stop) {
         pollfd pfd{ static_cast<socket_t>(sock), POLLIN, 0 };
         poll_socket(&pfd, 1, 20);
@@ -417,7 +453,7 @@ void Manager::run() {
         for (;;) {
             sockaddr_in from{};
             socklen_t from_len = sizeof(from);
-            const auto n = recvfrom(static_cast<socket_t>(sock), reinterpret_cast<char *>(buf), sizeof(buf), 0, reinterpret_cast<sockaddr *>(&from), &from_len);
+            const auto n = recvfrom(static_cast<socket_t>(sock), reinterpret_cast<char *>(buf), static_cast<int>(storage.size()), 0, reinterpret_cast<sockaddr *>(&from), &from_len);
             if (n <= 0)
                 break;
             handle_packet(buf, static_cast<size_t>(n), from.sin_addr.s_addr, ntohs(from.sin_port));

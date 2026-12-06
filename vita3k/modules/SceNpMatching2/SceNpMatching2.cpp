@@ -1970,17 +1970,20 @@ EXPORT(int, sceNpMatching2SignalingGetConnectionStatus, uint16_t ctxId, uint64_t
             return SCE_NP_MATCHING2_ERROR_ROOM_MEMBER_NOT_FOUND;
         int32_t status = np::signaling::CONN_STATUS_INACTIVE;
         uint32_t ip = 0;
+        uint16_t port = np::signaling::P2P_PORT;
         if (const auto sig = rpcn_signaling(emuenv); sig && ctx.signaling_ctx)
             if (const auto conn = sig->find_connection(ctx.signaling_ctx, m->npid))
                 if (const auto info = sig->get_connection(ctx.signaling_ctx, *conn)) {
                     status = info->status;
                     ip = info->ip;
+                    if (info->port)
+                        port = info->port;
                 }
         *connStatus.get(emuenv.mem) = status;
         if (peerAddr)
             *peerAddr.get(emuenv.mem) = ip;
         if (peerPort)
-            *peerPort.get(emuenv.mem) = static_cast<uint16_t>((np::signaling::P2P_PORT >> 8) | (np::signaling::P2P_PORT << 8));
+            *peerPort.get(emuenv.mem) = static_cast<uint16_t>((port >> 8) | (port << 8));
         return 0;
     });
     return r ? RET_ERROR(r) : 0;
@@ -2019,7 +2022,8 @@ EXPORT(int, sceNpMatching2SignalingGetConnectionInfo, uint16_t ctxId, uint64_t r
         case 4:
         case 5: {
             const uint32_t ip = conn_info ? conn_info->ip : 0;
-            const uint16_t port = static_cast<uint16_t>((np::signaling::P2P_PORT >> 8) | (np::signaling::P2P_PORT << 8));
+            const uint16_t host_port = conn_info && conn_info->port ? conn_info->port : np::signaling::P2P_PORT;
+            const uint16_t port = static_cast<uint16_t>((host_port >> 8) | (host_port << 8));
             std::memcpy(out, &ip, 4);
             std::memcpy(out + 4, &port, 2);
             break;

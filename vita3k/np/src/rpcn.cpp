@@ -37,6 +37,9 @@ void rpcn_start(NpRpcnState &state, const std::string &host, const std::string &
     state.service_state = SCE_NP_SERVICE_STATE_SIGNED_IN;
     state.client = std::make_shared<rpcn::Client>();
     state.signaling = std::make_shared<np::signaling::Manager>(state.client, npid);
+    // The games' P2P sockets go through the signaling port
+    if (state.signaling->ok())
+        rpcn::VportHub::get().attach(state.signaling);
     state.friends = std::make_shared<np::basic::Friends>();
     state.matching2 = std::make_shared<np::matching2::Client>(state.client);
     // RPCN tells us when another player looks for our address, so the signaling can reach out too, and about friends
@@ -79,6 +82,8 @@ void rpcn_stop(NpRpcnState &state) {
     if (state.login_thread.joinable())
         state.login_thread.join();
     // Before the client goes, so peers are told the connections end
+    if (state.signaling)
+        rpcn::VportHub::get().attach(nullptr);
     state.signaling.reset();
     state.friends.reset();
     state.matching2.reset();

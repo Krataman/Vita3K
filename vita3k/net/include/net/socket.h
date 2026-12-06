@@ -19,6 +19,11 @@
 
 #include <net/types.h>
 
+#include <atomic>
+#include <map>
+#include <memory>
+#include <vector>
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define _WINSOCK_DEPRECATED_NO_WARNINGS
@@ -67,6 +72,8 @@ struct Socket {
     virtual int listen(int backlog) = 0;
     virtual int get_peer_address(SceNetSockaddr *addr, unsigned int *addrlen) = 0;
     virtual int get_socket_address(SceNetSockaddr *addr, unsigned int *addrlen) = 0;
+    // SCE_NET_EPOLL* events pending on sockets that have no host descriptor, -1 otherwise
+    virtual int poll_events() { return -1; }
 };
 
 // udp, tcp
@@ -122,4 +129,42 @@ struct P2PSocket : public PosixSocket {
     SocketPtr accept(SceNetSockaddr *addr, unsigned int *addrlen, int &err) override;
     int get_peer_address(SceNetSockaddr *addr, unsigned int *addrlen) override;
     int get_socket_address(SceNetSockaddr *addr, unsigned int *addrlen) override;
+};
+
+namespace rpcn {
+struct VportSocket;
+}
+
+// P2P socket carried over the RPCN P2P port (the signaling port), compatible with RPCS3
+struct RpcnP2PSocket : public Socket {
+    std::shared_ptr<rpcn::VportSocket> vsock;
+    int nbio = 0;
+    int rcvbuf = 128 * 1024;
+    int sndbuf = 128 * 1024;
+    int rcvtimeo = 0; // microseconds, 0 = forever
+    int sndtimeo = 0;
+    int reuseaddr = 0;
+    int broadcast = 0;
+    int last_error = 0;
+    std::atomic<bool> aborted{ false };
+    std::map<uint64_t, std::vector<uint8_t>> other_options;
+
+    explicit RpcnP2PSocket(int type);
+    explicit RpcnP2PSocket(std::shared_ptr<rpcn::VportSocket> accepted);
+    ~RpcnP2PSocket() override;
+
+    int abort(int flags) override;
+    int close() override;
+    int shutdown_socket(int how) override;
+    int bind(const SceNetSockaddr *addr, unsigned int addrlen) override;
+    int send_packet(const void *msg, unsigned int len, int flags, const SceNetSockaddr *to, unsigned int tolen) override;
+    int recv_packet(void *buf, unsigned int len, int flags, SceNetSockaddr *from, unsigned int *fromlen) override;
+    int set_socket_options(int level, int optname, const void *optval, unsigned int optlen) override;
+    int get_socket_options(int level, int optname, void *optval, unsigned int *optlen) override;
+    int connect(const SceNetSockaddr *addr, unsigned int addrlen) override;
+    SocketPtr accept(SceNetSockaddr *addr, unsigned int *addrlen, int &err) override;
+    int listen(int backlog) override;
+    int get_peer_address(SceNetSockaddr *addr, unsigned int *addrlen) override;
+    int get_socket_address(SceNetSockaddr *addr, unsigned int *addrlen) override;
+    int poll_events() override;
 };

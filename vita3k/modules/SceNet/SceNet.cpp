@@ -20,6 +20,8 @@
 #include <kernel/state.h>
 
 #include <net/state.h>
+#include <np/signaling.h>
+#include <np/state.h>
 
 #include <util/lock_and_find.h>
 #include <util/net_utils.h>
@@ -644,7 +646,17 @@ EXPORT(int, sceNetSocket, const char *name, int domain, SceNetSocketType type, S
         RET_NET_ERRNO(SCE_NET_ERROR_EPROTONOSUPPORT);
     bool isP2P = (type == SCE_NET_SOCK_DGRAM_P2P || type == SCE_NET_SOCK_STREAM_P2P);
 
-    SocketPtr sock = isP2P ? std::make_shared<P2PSocket>(domain, type, protocol) : std::make_shared<PosixSocket>(domain, type, protocol);
+    SocketPtr sock;
+    // P2P sockets carry both online (NP) and ad hoc traffic. They go through the RPCN signaling port once the app
+    // has signed in to RPCN, unless the ad hoc network is in use: on a Vita both cannot be active at once.
+    const bool adhoc_mode = emuenv.netctl.adhocState != SCE_NET_CTL_STATE_DISCONNECTED;
+    const auto &signaling = emuenv.np.rpcn.signaling;
+    if (isP2P && signaling && signaling->ok() && !adhoc_mode)
+        sock = std::make_shared<RpcnP2PSocket>(type);
+    else if (isP2P)
+        sock = std::make_shared<P2PSocket>(domain, type, protocol);
+    else
+        sock = std::make_shared<PosixSocket>(domain, type, protocol);
 
     auto id = ++emuenv.net.next_id;
     emuenv.net.socks.emplace(id, sock);

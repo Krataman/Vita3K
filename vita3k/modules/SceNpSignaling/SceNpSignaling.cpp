@@ -143,7 +143,7 @@ EXPORT(int, sceNpSignalingGetConnectionInfo, SceInt32 ctx_id, SceInt32 conn_id, 
     }
     case SCE_NP_SIGNALING_CONN_INFO_PEER_ADDRESS:
     case SCE_NP_SIGNALING_CONN_INFO_MAPPED_ADDRESS: {
-        const uint16_t port = to_network_order(np::signaling::P2P_PORT);
+        const uint16_t port = to_network_order(conn->port ? conn->port : np::signaling::P2P_PORT);
         std::memcpy(info, &conn->ip, 4);
         std::memcpy(info + 4, &port, 2);
         return 0;
@@ -156,7 +156,7 @@ EXPORT(int, sceNpSignalingGetConnectionInfo, SceInt32 ctx_id, SceInt32 conn_id, 
     }
 }
 
-// The peer's port is the console's P2P port in network byte order: games send their P2P traffic there
+// The peer's port is its P2P port as seen from here, in network byte order: games send their P2P traffic there
 EXPORT(int, sceNpSignalingGetConnectionStatus, SceInt32 ctx_id, SceInt32 conn_id, SceInt32 *status, SceUInt32 *peer_addr, SceUInt16 *peer_port) {
     const auto manager = signaling(emuenv);
     if (!manager)
@@ -169,7 +169,7 @@ EXPORT(int, sceNpSignalingGetConnectionStatus, SceInt32 ctx_id, SceInt32 conn_id
     if (peer_addr)
         *peer_addr = conn->ip;
     if (peer_port)
-        *peer_port = to_network_order(np::signaling::P2P_PORT);
+        *peer_port = to_network_order(conn->port ? conn->port : np::signaling::P2P_PORT);
     return 0;
 }
 
