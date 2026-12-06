@@ -1116,12 +1116,25 @@ static void enter_room(EmuEnvState &emuenv, uint16_t ctx_id, const m2::RoomDataI
     LOG_INFO("Matching2: in room {} as member {}, {} member(s)", room.room_id, ctx.room->my_member_id, room.members.size());
 }
 
-static void leave_room_state(EmuEnvState &emuenv, Matching2Context &ctx) {
+// Called with the state's mutex held. With notify, the game gets a Dead signaling event for each member it was
+// connected to, as leaving a room ends those connections (Minecraft waits for them before it leaves the world).
+static void leave_room_state(EmuEnvState &emuenv, Matching2Context &ctx, uint16_t ctx_id = 0, bool notify = false) {
     if (!ctx.room)
         return;
     for (const auto &m : ctx.room->data.members)
         if (m.npid != ctx.npid)
             disconnect_member(emuenv, ctx, m.npid);
+    if (notify && ctx.sig_cb) {
+        const uint64_t room_id = ctx.room->data.room_id;
+        for (const auto &[member, established] : ctx.established) {
+            if (!established)
+                continue;
+            LOG_INFO("Matching2: connection to member {} dead (left the room)", member);
+            state().tasks.push_back([&emuenv, fn = ctx.sig_cb, arg = ctx.sig_arg, ctx_id, room_id, member] {
+                call_guest(emuenv, fn, { ctx_id, 0, lo(room_id), hi(room_id), member, SIGNALING_EVENT_DEAD, 0, arg });
+            });
+        }
+    }
     ctx.room.reset();
     ctx.established.clear();
 }
@@ -1186,7 +1199,7 @@ static void handle_notification(EmuEnvState &emuenv, rpcn::NotificationType type
             Matching2Context *ctx = find_ctx(u.room_id);
             if (!ctx)
                 return;
-            leave_room_state(emuenv, *ctx);
+            leave_room_state(emuenv, *ctx, ctx->id, true);
             fn = ctx->room_cb;
             arg = ctx->room_arg;
             ctx_id = ctx->id;
@@ -1711,7 +1724,7 @@ EXPORT(int, sceNpMatching2LeaveRoom, uint16_t ctxId, Ptr<SceNpMatching2LeaveRoom
             auto &s = state();
             const std::lock_guard lock(s.mutex);
             if (const auto it = s.contexts.find(t.ctx_id); it != s.contexts.end() && it->second.room && it->second.room->data.room_id == room_id)
-                leave_room_state(emuenv, it->second);
+                leave_room_state(emuenv, it->second, t.ctx_id, true);
         }
         // The response is the room id
         GuestData g;
