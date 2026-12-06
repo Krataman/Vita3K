@@ -229,6 +229,7 @@ struct SceNpMatching2RoomDataInternal {
     uint64_t passwordSlotMask;
     uint64_t joinedSlotMask;
     uint32_t maxSlot;
+    uint8_t padding2[4];
     // SceNpMatching2RoomMemberDataInternalList
     Address members;
     uint32_t membersNum;
@@ -237,12 +238,14 @@ struct SceNpMatching2RoomDataInternal {
     Address roomGroup;
     uint32_t roomGroupNum;
     uint32_t flagAttr;
-    uint32_t unknown[2]; // not read by Minecraft, zero
+    uint32_t unknown; // not read by Minecraft, zero
     Address roomBinAttrInternal;
     uint32_t roomBinAttrInternalNum;
 };
 static_assert(offsetof(SceNpMatching2RoomDataInternal, roomId) == 0x10);
-static_assert(offsetof(SceNpMatching2RoomDataInternal, owner) == 0x38);
+// me at 0x38: read by Minecraft (own member id) and SFxT, see Ninetime's np2_types.h
+static_assert(offsetof(SceNpMatching2RoomDataInternal, me) == 0x38);
+static_assert(offsetof(SceNpMatching2RoomDataInternal, owner) == 0x3C);
 static_assert(offsetof(SceNpMatching2RoomDataInternal, roomBinAttrInternal) == 0x50);
 static_assert(sizeof(SceNpMatching2RoomDataInternal) == 0x58);
 
